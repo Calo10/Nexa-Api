@@ -1,11 +1,26 @@
 using System.Text.Json;
+using Microsoft.Data.SqlClient;
 using NexaApi.Data;
 using NexaApi.DTOs.Features;
 
 namespace NexaApi.Services;
 
+/// <summary>
+/// Resolves an organization's features from its per-product subscriptions (dbo.product_subscriptions):
+/// <list type="bullet">
+/// <item>A product is licensed while its subscription status is trialing, active or past_due.
+/// "{product}.enabled" is then true and the product's features come from the subscription plan.</item>
+/// <item>A product with a non-granting subscription (unpaid, canceled) reports "{product}.enabled" = false.</item>
+/// <item>org_feature_overrides win over plan values, only for features of licensed products.</item>
+/// </list>
+/// Values keep the stored shape: {"enabled":bool} or {"limit":n}.
+/// Falls back to the legacy single subscription per org when product_subscriptions does not exist yet.
+/// </summary>
 public class FeaturesService : IFeaturesService
 {
+    private static readonly HashSet<string> GrantingStatuses = new(StringComparer.OrdinalIgnoreCase) { "trialing", "active", "past_due" };
+    private const string LegacyDefaultPlanKey = "starter";
+
     private readonly IFeaturesRepository _featuresRepository;
     private readonly ILogger<FeaturesService> _logger;
 
@@ -17,52 +32,83 @@ public class FeaturesService : IFeaturesService
 
     public async Task<Dictionary<string, object>> GetResolvedFeaturesAsync(Guid orgId, CancellationToken cancellationToken = default)
     {
-        // 1. Load subscription for org
+        List<ProductSubscriptionRecord> subscriptions;
+        try
+        {
+            subscriptions = await _featuresRepository.GetProductSubscriptionsForOrgAsync(orgId, cancellationToken);
+        }
+        catch (SqlException ex) when (ex.Number == 208)
+        {
+            _logger.LogWarning("product_subscriptions table not found; using legacy per-org subscription resolution");
+            return await GetLegacyResolvedFeaturesAsync(orgId, cancellationToken);
+        }
+
+        var features = new Dictionary<string, object>();
+        var licensedProducts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var subscription in subscriptions)
+        {
+            var product = subscription.ProductKey;
+            var licenseKey = LicenseKey(product);
+            if (!GrantingStatuses.Contains(subscription.Status))
+            {
+                features[licenseKey] = ParseJsonValue("{\"enabled\":false}");
+                continue;
+            }
+
+            licensedProducts.Add(product);
+            var planFeatures = await _featuresRepository.GetPlanFeaturesAsync(subscription.PlanId, cancellationToken);
+            foreach (var planFeature in planFeatures.Where(f => BelongsTo(f.FeatureKey, product)))
+            {
+                features[planFeature.FeatureKey] = ParseJsonValue(planFeature.ValueJson);
+            }
+
+            features[licenseKey] = ParseJsonValue("{\"enabled\":true}");
+        }
+
+        var orgOverrides = await _featuresRepository.GetOrgFeatureOverridesAsync(orgId, cancellationToken);
+        foreach (var orgOverride in orgOverrides)
+        {
+            var product = ProductOf(orgOverride.FeatureKey);
+            if (!licensedProducts.Contains(product) || IsLicenseKey(orgOverride.FeatureKey))
+                continue;
+
+            features[orgOverride.FeatureKey] = ParseJsonValue(orgOverride.ValueJson);
+        }
+
+        return features;
+    }
+
+    /// <summary>Previous rule: single subscription per org (or the active starter plan) + overrides.</summary>
+    private async Task<Dictionary<string, object>> GetLegacyResolvedFeaturesAsync(Guid orgId, CancellationToken cancellationToken)
+    {
         var subscription = await _featuresRepository.GetSubscriptionForOrgAsync(orgId, cancellationToken);
 
         Guid planId;
-        string status;
-
         if (subscription == null)
         {
-            // If missing, treat as 'starter' plan and status 'active'
-            var starterPlan = await _featuresRepository.GetPlanByKeyAsync("starter", cancellationToken);
+            var starterPlan = await _featuresRepository.GetPlanByKeyAsync(LegacyDefaultPlanKey, cancellationToken);
             if (starterPlan == null)
             {
                 _logger.LogWarning("Starter plan not found, returning empty features");
                 return new Dictionary<string, object>();
             }
             planId = starterPlan.Id;
-            status = "active";
         }
         else
         {
-            // 2. If subscription exists, use its plan_id and status
             planId = subscription.PlanId;
-            status = subscription.Status;
         }
 
-        // 3. Load plan_features for the plan
-        var planFeatures = await _featuresRepository.GetPlanFeaturesAsync(planId, cancellationToken);
-
-        // 4. Load org_feature_overrides
-        var orgOverrides = await _featuresRepository.GetOrgFeatureOverridesAsync(orgId, cancellationToken);
-
-        // 5. Merge by feature_key (org override wins)
         var features = new Dictionary<string, object>();
-
-        // Start with plan features
-        foreach (var planFeature in planFeatures)
+        foreach (var planFeature in await _featuresRepository.GetPlanFeaturesAsync(planId, cancellationToken))
         {
-            var value = ParseJsonValue(planFeature.ValueJson);
-            features[planFeature.FeatureKey] = value;
+            features[planFeature.FeatureKey] = ParseJsonValue(planFeature.ValueJson);
         }
 
-        // Apply org overrides (they win)
-        foreach (var orgOverride in orgOverrides)
+        foreach (var orgOverride in await _featuresRepository.GetOrgFeatureOverridesAsync(orgId, cancellationToken))
         {
-            var value = ParseJsonValue(orgOverride.ValueJson);
-            features[orgOverride.FeatureKey] = value;
+            features[orgOverride.FeatureKey] = ParseJsonValue(orgOverride.ValueJson);
         }
 
         return features;
@@ -77,7 +123,15 @@ public class FeaturesService : IFeaturesService
 
         if (value is JsonElement jsonElement)
         {
-            return jsonElement.GetBoolean();
+            return jsonElement.ValueKind switch
+            {
+                JsonValueKind.True => true,
+                JsonValueKind.False => false,
+                // Stored shape: {"enabled": bool}
+                JsonValueKind.Object when jsonElement.TryGetProperty("enabled", out var enabled) =>
+                    enabled.ValueKind == JsonValueKind.True,
+                _ => false
+            };
         }
 
         if (value is bool boolValue)
@@ -101,6 +155,14 @@ public class FeaturesService : IFeaturesService
             {
                 return jsonElement.GetInt32();
             }
+
+            // Stored shape: {"limit": n} (-1 = unlimited)
+            if (jsonElement.ValueKind == JsonValueKind.Object &&
+                jsonElement.TryGetProperty("limit", out var limit) &&
+                limit.ValueKind == JsonValueKind.Number)
+            {
+                return limit.GetInt32();
+            }
         }
 
         if (value is int intValue)
@@ -115,6 +177,20 @@ public class FeaturesService : IFeaturesService
 
         return 0;
     }
+
+    private static string LicenseKey(string productKey) => $"{productKey}.enabled";
+
+    private static string ProductOf(string featureKey)
+    {
+        var dot = featureKey.IndexOf('.');
+        return dot > 0 ? featureKey[..dot] : featureKey;
+    }
+
+    private static bool BelongsTo(string featureKey, string productKey) =>
+        string.Equals(ProductOf(featureKey), productKey, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsLicenseKey(string featureKey) =>
+        string.Equals(featureKey, LicenseKey(ProductOf(featureKey)), StringComparison.OrdinalIgnoreCase);
 
     private object ParseJsonValue(string json)
     {
@@ -135,4 +211,3 @@ public class FeaturesService : IFeaturesService
         }
     }
 }
-
