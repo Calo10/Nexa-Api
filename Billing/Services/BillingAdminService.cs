@@ -205,6 +205,7 @@ public partial class BillingAdminService
         await _orgs.AddAuditAsync(orgId, "billing.manual_plan_assigned", "product_subscription", id, actor,
             new { product, planKey, interval, status, contractStartsAt, contractEndsAt, reason, previous = current?.PlanKey }, ct);
         await _orgs.AddBillingEventAsync(orgId, product, "subscription.manual_assigned", id, new { planKey, interval, status }, actor, null, null, ct);
+        if (status is SubscriptionStatus.Active or SubscriptionStatus.Trialing) BillingMetrics.SubscriptionActivated(product, planKey, "manual");
         EntitlementService.Invalidate(orgId);
         return new { kind = "assigned", subscriptionId = id };
     }

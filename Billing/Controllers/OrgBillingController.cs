@@ -177,6 +177,18 @@ public class OrgBillingController : ControllerBase
         return Ok(await _account.CancelPendingChangeAsync(caller.OrgId, caller.UserId, product.ToLowerInvariant(), ct));
     }
 
+    /// <summary>Sets the quantity of a published recurring add-on (0 removes it). Requires an Idempotency-Key.</summary>
+    [HttpPut("products/{product}/subscription/addons/{addonCode}")]
+    public async Task<IActionResult> SetAddon(string product, string addonCode, [FromBody] RecurringAddonRequest body,
+        [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey, CancellationToken ct)
+    {
+        var caller = BillingManager;
+        if (string.IsNullOrWhiteSpace(idempotencyKey) || idempotencyKey.Length > 100)
+            throw BillingException.BadRequest("An Idempotency-Key header (max 100 chars) is required.", "idempotency_key_required");
+        return Ok(await _account.SetRecurringAddonAsync(caller.OrgId, $"user:{caller.UserId}", product.ToLowerInvariant(), addonCode, body.Quantity, false,
+            idempotencyKey, ct));
+    }
+
     [HttpPost("products/{product}/subscription/cancel")]
     public async Task<IActionResult> Cancel(string product, CancellationToken ct)
     {

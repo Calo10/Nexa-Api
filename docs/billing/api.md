@@ -31,6 +31,7 @@ Reads are open to every member. Purchases, changes, cancellation, invoices and t
 | DELETE | `v1/billing/org/products/{p}/subscription/pending-change` | Cancel a scheduled downgrade |
 | POST | `v1/billing/org/products/{p}/subscription/cancel` | Cancel at period end |
 | POST | `v1/billing/org/products/{p}/subscription/reactivate` | Undo a pending cancellation |
+| PUT | `v1/billing/org/products/{p}/subscription/addons/{code}` | `{quantity, reason?}` + `Idempotency-Key`. Sets a **recurring** add-on quantity (0 removes it) on the Stripe subscription, prorated. Published add-ons only (an unpublished one returns `404`). The add-on price interval must match the plan (`409 addon_interval_not_supported`). Not allowed while a downgrade is pending (`409 pending_plan_change`). |
 
 Redirect URLs must belong to `Billing:AllowedRedirectOrigins`.
 
@@ -82,6 +83,7 @@ Pass the human operator in `X-Nexa-Actor` (recorded in `audit_log` and `billing_
 | GET | `/orgs/{org}/products/{p}/entitlements` | Effective entitlements with sources |
 | PUT / DELETE | `/orgs/{org}/products/{p}/overrides/{feature}` | `{value, effectiveFrom?, expiresAt?, reason}` |
 | POST | `/orgs/{org}/products/{p}/suspend` · `/unsuspend` | Administrative suspension `{reason}` |
+| PUT | `/orgs/{org}/products/{p}/addons/{code}` | `{quantity, reason?}` + `Idempotency-Key`. Same as the org endpoint, but unpublished add-ons are allowed, and orgs without Stripe get a manual add-on. |
 | POST | `/orgs/{org}/products/{p}/manual-plan` | Assign a plan without Stripe `{planKey, interval, status, contractStartsAt?, contractEndsAt?, reason}` |
 | POST | `/orgs/{org}/custom-subscriptions` | Private commercial agreement (manual or Stripe-invoiced) |
 | GET / POST | `/orgs/{org}/products/{p}/credits` | Grants + ledger / administrative grant (`Idempotency-Key`) |

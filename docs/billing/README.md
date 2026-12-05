@@ -27,7 +27,7 @@ The legacy `v1/billing/subscription|checkout|cancel|webhooks/stripe` endpoints a
 | `scripts/billing` | `001-billing-schema.sql` (additive, idempotent), `002-billing-seed-nexthire.sql` (catalog seed, idempotent). |
 | `tests/NexaApi.Tests` | xUnit: domain unit tests + opt-in DB integration tests for the ledger. |
 
-Other documents: [API](api.md) · [Operations](operations.md) · [Pending decisions](pending-decisions.md).
+Other documents: [API](api.md) · [Operations](operations.md) · [Pending decisions](pending-decisions.md) · [Commercial matrix](commercial-matrix.md) · [NextHire feature availability](nexthire-feature-availability.md) · [AI pricing and profitability](ai-pricing-and-profitability.md) · [Stripe setup checklist](stripe-setup-checklist.md) · [Legacy migration](legacy-migration.md).
 
 ## Data model
 
@@ -97,12 +97,31 @@ enforcement paths (reservations, checks) always read fresh data.
 
 * Billable (normalized) tokens = `ceil(uncached_input × w_in + cached_input × w_cached + output × w_out)`; estimated provider cost from
   `ai_model_pricing` (per-million prices). Weights and prices are versioned by `effective_from`, so past events are never re-rated.
-* **No prices are seeded.** With `Billing:Ai:RequireModelPricing=true` (default), AI reservations for a model without pricing are rejected
-  with `422 model_pricing_missing` until an admin adds the provider's official prices.
+* Verified Azure OpenAI prices for gpt-4o-mini and gpt-4.1-mini are seeded by `004`. Products must send the **base model** plus the
+  deployment name. With `Billing:Ai:RequireModelPricing=true` (the default), AI reservations for a model without pricing are rejected with
+  `422 model_pricing_missing` until an admin adds the provider's official prices.
+* A plan without `ai.budget.monthly` has a cost budget of **0**, which blocks cost-bearing AI. Only an explicitly unlimited budget is unlimited.
 * Monthly internal cost budget = plan feature `ai.budget.monthly` (USD, not customer-visible). AI reservations must fit both token allowance
   and cost budget. Purchased AI credits carry a budget extension: the add-on's `cost_budget_usd`, or — when not set — the plan's budget per
   token × purchased tokens (e.g. Starter: 10 USD / 5M tokens).
 * Consumption order: included monthly allowance first, then purchased credits by earliest expiry.
+
+## Recurring add-ons (unpublished)
+
+| Code | Adds | Monthly USD |
+|---|---|---:|
+| `extra_recruiter` | +1 recruiter seat | 39 |
+| `extra_hiring_managers` | +5 hiring manager seats | 19 |
+| `extra_jobs` | +10 active jobs | 49 |
+| `extra_storage` | +25 GB storage | 15 |
+| `extra_candidates` | +25,000 candidates | 19 |
+| `extra_whatsapp_number` | +1 WhatsApp number | 25 |
+
+- Each add-on is a Stripe subscription item on the plan's subscription. Entitlement = plan limit + Σ(units × quantity); unlimited stays unlimited.
+- Removing an add-on lowers the limit but **never deletes data**: usage above the limit only blocks new creations.
+- A scheduled downgrade carries the add-ons whose interval matches the new price into the new phase.
+- They are created with `is_public = 0`: admins can assign them, and customers cannot buy them until they are published.
+- See [commercial-matrix.md](commercial-matrix.md).
 
 ## AI Boost add-ons (provisional)
 

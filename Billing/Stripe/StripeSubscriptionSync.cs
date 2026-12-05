@@ -142,6 +142,19 @@ public class StripeSubscriptionSync
                 SubscriptionStatus.Live.Contains(status) ? null : write.EndedAt ?? now, ct);
         }
 
+        // Add-on items removed from the subscription end their entitlement extension (history kept, business data untouched).
+        var ended = await _orgs.EndStripeAddonsNotInAsync(sub.Id, addonItems.Select(a => a.Price.AddonId).Distinct().ToList(), now, ct);
+        if (ended > 0)
+            await _orgs.AddBillingEventAsync(orgId, plan.ProductKey, "addon.removed", id, new { stripeSubscriptionId = sub.Id, ended }, "stripe", stripeEventId, null, ct);
+
+        var activated = status is SubscriptionStatus.Active or SubscriptionStatus.Trialing
+                        && (current is null || !sameSubscription || current.Status is not (SubscriptionStatus.Active or SubscriptionStatus.Trialing or SubscriptionStatus.PastDue));
+        if (activated)
+        {
+            BillingMetrics.SubscriptionActivated(plan.ProductKey, plan.Key, "stripe");
+            _logger.LogInformation("Subscription {SubscriptionId} activated for org {OrgId}: {Product}/{Plan} ({Status})", sub.Id, orgId, plan.ProductKey, plan.Key, status);
+        }
+
         var changed = current is null || current.Status != status || current.PlanPriceId != planPrice.Id || current.CancelAtPeriodEnd != write.CancelAtPeriodEnd;
         if (changed)
             await _orgs.AddBillingEventAsync(orgId, plan.ProductKey, "subscription.synced", id, new

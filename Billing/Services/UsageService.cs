@@ -63,6 +63,7 @@ public class UsageService
     public async Task<ReserveOutcome> ReserveAsync(Guid orgId, string product, string featureKey, long quantity, string idempotencyKey, int? ttlSeconds,
         string? correlationId, CancellationToken ct)
     {
+        using var activity = BillingMetrics.Start("billing.usage.reserve", product, featureKey);
         RequireKey(idempotencyKey);
         var existing = await _ledger.GetReservationByKeyAsync(orgId, product, idempotencyKey, ct);
         if (existing is not null) return new ReserveOutcome(true, "replayed", existing, true);
@@ -165,7 +166,11 @@ public class UsageService
                 await _orgs.AddAuditAsync(orgId, "billing.usage_reconciled", "usage_counter", null, actor,
                     new { product, r.FeatureKey, r.PeriodStart, r.CounterUsed, r.LedgerUsed, r.CounterReserved, r.ActiveReserved }, ct);
             }
-            if (drift) result.Add(r with { Fixed = fix });
+            if (drift)
+            {
+                result.Add(r with { Fixed = fix });
+                BillingMetrics.ReconciliationDiscrepancy(product, r.FeatureKey);
+            }
         }
         if (fix && result.Count > 0) EntitlementService.Invalidate(orgId);
         return result;

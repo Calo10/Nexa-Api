@@ -7,6 +7,8 @@ namespace NexaApi.Billing.Dtos;
 
 // ------------------------------------------------------------------ requests (organization)
 public sealed record SubscriptionCheckoutRequest([Required] string PlanKey, [Required] string Interval, string? SuccessUrl, string? CancelUrl);
+public sealed record RecurringAddonRequest([Range(0, 100)] int Quantity, string? Reason = null);
+
 public sealed record AddonCheckoutRequest([Required] string AddonCode, int Quantity = 1, string? SuccessUrl = null, string? CancelUrl = null);
 public sealed record PortalSessionRequest(string? ReturnUrl);
 public sealed record PlanChangeRequest([Required] string PlanKey, [Required] string Interval);

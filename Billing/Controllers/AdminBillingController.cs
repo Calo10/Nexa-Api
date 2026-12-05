@@ -31,11 +31,13 @@ public class AdminBillingController : ControllerBase
     private readonly WebhookEventStore _events;
     private readonly StripeWebhookProcessor _webhooks;
     private readonly BillingMaintenanceWorker? _maintenance;
+    private readonly BillingAccountService _account;
 
     public AdminBillingController(BillingCatalogRepository catalog, OrgBillingRepository orgs, BillingAdminService admin, EntitlementService entitlements,
         UsageService usage, CreditService credits, CatalogSyncService sync, WebhookEventStore events, StripeWebhookProcessor webhooks,
-        IEnumerable<IHostedService> hosted)
+        IEnumerable<IHostedService> hosted, BillingAccountService account)
     {
+        _account = account;
         _catalog = catalog;
         _orgs = orgs;
         _admin = admin;
@@ -179,6 +181,13 @@ public class AdminBillingController : ControllerBase
     public async Task<IActionResult> ManualPlan(Guid orgId, string product, [FromBody] ManualPlanRequest body, CancellationToken ct) =>
         Ok(await _admin.AssignManualPlanAsync(orgId, product.ToLowerInvariant(), body.PlanKey, body.Interval, body.Status, body.PeriodEnd, body.ContractStartsAt,
             body.ContractEndsAt, body.Reason, Actor, ct));
+
+    /// <summary>Sets a recurring add-on for an org (published or not; manual subscriptions without Stripe). Quantity 0 removes it.</summary>
+    [HttpPut("orgs/{orgId:guid}/products/{product}/addons/{addonCode}")]
+    public async Task<IActionResult> SetAddon(Guid orgId, string product, string addonCode, [FromBody] RecurringAddonRequest body,
+        [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey, CancellationToken ct) =>
+        Ok(await _account.SetRecurringAddonAsync(orgId, Actor, product.ToLowerInvariant(), addonCode, body.Quantity, true,
+            string.IsNullOrWhiteSpace(idempotencyKey) ? Guid.NewGuid().ToString("N") : idempotencyKey, ct));
 
     [HttpPost("orgs/{orgId:guid}/custom-subscriptions")]
     public async Task<IActionResult> CustomSubscription(Guid orgId, [FromBody] CustomSubscriptionBody body, CancellationToken ct) =>

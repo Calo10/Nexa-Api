@@ -179,6 +179,7 @@ public class SubscriptionAddonRow
     public int Quantity { get; set; }
     public string Status { get; set; } = "";
     public string? StripeSubscriptionId { get; set; }
+    public string? StripeSubscriptionItemId { get; set; }
     public DateTimeOffset StartsAt { get; set; }
     public DateTimeOffset? EndsAt { get; set; }
 }

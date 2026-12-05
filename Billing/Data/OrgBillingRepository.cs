@@ -270,6 +270,48 @@ public class OrgBillingRepository
             }, cancellationToken: ct));
     }
 
+    /// <summary>Add-on items that are no longer on the Stripe subscription are ended (the row is kept as history; business data is never touched).</summary>
+    public async Task<int> EndStripeAddonsNotInAsync(string stripeSubscriptionId, IReadOnlyCollection<Guid> keepAddonIds, DateTimeOffset endsAt, CancellationToken ct)
+    {
+        using var c = _db.CreateConnection();
+        return await c.ExecuteAsync(new CommandDefinition(@"
+            UPDATE subscription_addons SET status = 'canceled', ends_at = @EndsAt, updated_at = SYSUTCDATETIME()
+            WHERE stripe_subscription_id = @Sub AND status = 'active'" + (keepAddonIds.Count > 0 ? " AND addon_id NOT IN @Keep" : ""),
+            new { Sub = stripeSubscriptionId, Keep = keepAddonIds, EndsAt = endsAt }, cancellationToken: ct));
+    }
+
+    public async Task<SubscriptionAddonRow?> GetActiveAddonAsync(Guid orgId, string productKey, Guid addonId, CancellationToken ct)
+    {
+        using var c = _db.CreateConnection();
+        return await c.QuerySingleOrDefaultAsync<SubscriptionAddonRow>(new CommandDefinition(@"
+            SELECT TOP 1 sa.id AS Id, sa.org_id AS OrgId, sa.product_key AS ProductKey, sa.addon_id AS AddonId, a.code AS AddonCode,
+                   sa.addon_price_id AS AddonPriceId, sa.quantity AS Quantity, sa.status AS Status, sa.stripe_subscription_id AS StripeSubscriptionId,
+                   sa.stripe_subscription_item_id AS StripeSubscriptionItemId, sa.starts_at AS StartsAt, sa.ends_at AS EndsAt
+            FROM subscription_addons sa JOIN addons a ON a.id = sa.addon_id
+            WHERE sa.org_id = @OrgId AND sa.product_key = @Product AND sa.addon_id = @AddonId AND sa.status = 'active'
+            ORDER BY sa.created_at DESC",
+            new { OrgId = orgId, Product = productKey, AddonId = addonId }, cancellationToken: ct));
+    }
+
+    /// <summary>Sets the quantity of a manually billed recurring add-on (no Stripe). Quantity 0 ends it.</summary>
+    public async Task SetManualAddonAsync(Guid orgId, string productKey, Guid addonId, Guid? addonPriceId, int quantity, DateTimeOffset now, CancellationToken ct)
+    {
+        using var c = _db.CreateConnection();
+        await c.ExecuteAsync(new CommandDefinition(@"
+            IF EXISTS (SELECT 1 FROM subscription_addons WITH (UPDLOCK, HOLDLOCK)
+                       WHERE org_id = @OrgId AND product_key = @Product AND addon_id = @AddonId AND stripe_subscription_id IS NULL AND status = 'active')
+                UPDATE subscription_addons
+                SET quantity = CASE WHEN @Qty > 0 THEN @Qty ELSE quantity END,
+                    status = CASE WHEN @Qty > 0 THEN 'active' ELSE 'canceled' END,
+                    ends_at = CASE WHEN @Qty > 0 THEN NULL ELSE @Now END,
+                    addon_price_id = COALESCE(@PriceId, addon_price_id), updated_at = SYSUTCDATETIME()
+                WHERE org_id = @OrgId AND product_key = @Product AND addon_id = @AddonId AND stripe_subscription_id IS NULL AND status = 'active';
+            ELSE IF @Qty > 0
+                INSERT INTO subscription_addons (id, org_id, product_key, addon_id, addon_price_id, quantity, status, starts_at, created_at, updated_at)
+                VALUES (NEWID(), @OrgId, @Product, @AddonId, @PriceId, @Qty, 'active', @Now, SYSUTCDATETIME(), SYSUTCDATETIME());",
+            new { OrgId = orgId, Product = productKey, AddonId = addonId, PriceId = addonPriceId, Qty = quantity, Now = now }, cancellationToken: ct));
+    }
+
     // ------------------------------------------------------------------ capacity snapshots
     public async Task<Dictionary<string, long>> GetCapacitySnapshotsAsync(Guid orgId, string productKey, CancellationToken ct)
     {

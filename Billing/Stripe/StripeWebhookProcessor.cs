@@ -62,6 +62,9 @@ public class StripeWebhookProcessor
     private async Task<WebhookOutcome> ProcessStoredAsync(StripeEventRow row, Event stripeEvent, bool force, CancellationToken ct)
     {
         if (!await _store.TryClaimAsync(row.Id, force, ct)) return new WebhookOutcome("in_progress_or_done", null, row.OrgId);
+        using var activity = BillingMetrics.Start("billing.stripe.webhook");
+        activity?.SetTag("stripe.event_type", stripeEvent.Type);
+        activity?.SetTag("stripe.event_id", stripeEvent.Id);
         try
         {
             if (stripeEvent.Livemode && !_options.Stripe.AllowLiveMode)
@@ -73,6 +76,7 @@ public class StripeWebhookProcessor
             var outcome = await DispatchAsync(stripeEvent, ct);
             await _store.CompleteAsync(row.Id, outcome.Status, outcome.OrgId, outcome.Note, ct);
             BillingMetrics.Webhook(stripeEvent.Type, outcome.Status);
+            activity?.SetTag("nexa.outcome", outcome.Status);
             return outcome;
         }
         catch (Exception ex)
@@ -80,6 +84,7 @@ public class StripeWebhookProcessor
             _logger.LogError(ex, "Stripe event {EventId} ({Type}) failed", stripeEvent.Id, stripeEvent.Type);
             await _store.FailAsync(row.Id, $"{ex.GetType().Name}: {ex.Message}", CancellationToken.None);
             BillingMetrics.Webhook(stripeEvent.Type, "failed");
+            activity?.SetStatus(System.Diagnostics.ActivityStatusCode.Error, ex.GetType().Name);
             throw;
         }
     }
@@ -88,17 +93,17 @@ public class StripeWebhookProcessor
     {
         if (!string.IsNullOrEmpty(e.ApiVersion) && e.ApiVersion != StripeConfiguration.ApiVersion)
             _logger.LogWarning("Stripe event {EventId} uses API version {EventVersion}; the SDK expects {SdkVersion}. Configure the webhook endpoint with the SDK version. " +
-                               "Subscriptions and invoices are re-fetched, so they are processed with the SDK version anyway.", e.Id, e.ApiVersion, StripeConfiguration.ApiVersion);
+                               "Subscriptions, invoices, checkout sessions, charges and disputes are re-fetched, so they are processed with the SDK version anyway.", e.Id, e.ApiVersion, StripeConfiguration.ApiVersion);
         var created = new DateTimeOffset(DateTime.SpecifyKind(e.Created, DateTimeKind.Utc));
         switch (e.Type)
         {
             case "checkout.session.completed":
             case "checkout.session.async_payment_succeeded":
-                return await HandleCheckoutCompletedAsync((Session)e.Data.Object, e, created, ct);
+                return await HandleCheckoutCompletedAsync(await RefetchAsync((Session)e.Data.Object, o => _stripe.GetCheckoutSessionAsync(o.Id, ct)), e, created, ct);
             case "checkout.session.expired":
             case "checkout.session.async_payment_failed":
             {
-                var s = (Session)e.Data.Object;
+                var s = await RefetchAsync((Session)e.Data.Object, o => _stripe.GetCheckoutSessionAsync(o.Id, ct));
                 var checkout = await FindCheckoutAsync(s, ct);
                 if (checkout is not null) await _orgs.SetCheckoutStatusAsync(checkout.Id, e.Type.EndsWith("expired") ? "expired" : "failed", ct);
                 return new WebhookOutcome("processed", null, checkout?.OrgId);
@@ -129,10 +134,10 @@ public class StripeWebhookProcessor
             case "invoice.voided":
             case "invoice.marked_uncollectible":
             case "invoice.updated":
-                return await HandleInvoiceAsync((Invoice)e.Data.Object, created, e.Id, ct);
+                return await HandleInvoiceAsync((Invoice)e.Data.Object, created, e.Id, e.Type, ct);
             case "charge.refunded":
             {
-                var charge = (Charge)e.Data.Object;
+                var charge = await RefetchAsync((Charge)e.Data.Object, o => _stripe.GetChargeAsync(o.Id, ct));
                 if (charge.PaymentIntentId is null) return new WebhookOutcome("ignored", "charge without payment intent", null);
                 var n = await _credits.RevokeForRefundAsync(charge.PaymentIntentId, charge.AmountRefunded, charge.Amount, $"{charge.Id}:{charge.AmountRefunded}", ct);
                 return new WebhookOutcome(n > 0 ? "processed" : "ignored", n > 0 ? null : "no credit grants for this payment", null);
@@ -141,7 +146,7 @@ public class StripeWebhookProcessor
             case "charge.dispute.updated":
             case "charge.dispute.closed":
             {
-                var dispute = (Dispute)e.Data.Object;
+                var dispute = await RefetchAsync((Dispute)e.Data.Object, o => _stripe.GetDisputeAsync(o.Id, ct));
                 if (dispute.PaymentIntentId is null) return new WebhookOutcome("ignored", "dispute without payment intent", null);
                 var n = await _credits.HandleDisputeAsync(dispute.PaymentIntentId, dispute.Status, dispute.Id, ct);
                 return new WebhookOutcome(n > 0 ? "processed" : "ignored", n > 0 ? null : "no credit grants affected", null);
@@ -170,7 +175,12 @@ public class StripeWebhookProcessor
         var checkout = await FindCheckoutAsync(s, ct);
         if (s.Mode == "subscription")
         {
-            if (checkout is not null) await _orgs.SetCheckoutStatusAsync(checkout.Id, "completed", ct);
+            if (checkout is not null)
+            {
+                await _orgs.SetCheckoutStatusAsync(checkout.Id, "completed", ct);
+                BillingMetrics.CheckoutCompleted(checkout.ProductKey, "subscription");
+                _logger.LogInformation("Checkout {CheckoutId} completed: subscription {SubscriptionId} for org {OrgId}", checkout.Id, s.SubscriptionId, checkout.OrgId);
+            }
             if (s.SubscriptionId is null) return new WebhookOutcome("ignored", "no subscription on session", checkout?.OrgId);
             return await SyncSubscriptionAsync(s.SubscriptionId, created, e.Id, ct);
         }
@@ -186,6 +196,8 @@ public class StripeWebhookProcessor
         if (addon is null) return new WebhookOutcome("ignored", "unknown add-on", checkout.OrgId);
         await _credits.GrantPurchaseAsync(checkout.OrgId, addon, checkout.Quantity, s.Id, s.PaymentIntentId, $"checkout:{s.Id}", ct);
         await _orgs.SetCheckoutStatusAsync(checkout.Id, "completed", ct);
+        BillingMetrics.CheckoutCompleted(addon.ProductKey, "addon");
+        _logger.LogInformation("Checkout {CheckoutId} completed: add-on {Addon} x{Quantity} for org {OrgId}", checkout.Id, addon.Code, checkout.Quantity, checkout.OrgId);
         return new WebhookOutcome("processed", null, checkout.OrgId);
     }
 
@@ -197,7 +209,24 @@ public class StripeWebhookProcessor
         return Guid.TryParse(s.ClientReferenceId, out var id) ? await _orgs.GetCheckoutSessionAsync(id, ct) : null;
     }
 
-    private async Task<WebhookOutcome> HandleInvoiceAsync(Invoice invoice, DateTimeOffset created, string eventId, CancellationToken ct)
+    /// <summary>
+    /// Event payloads are rendered with the webhook endpoint's API version, which may differ from the SDK's (the test account default is
+    /// 2018-02-06). Objects whose shape matters are re-fetched with the SDK version; if the object is gone the payload is used.
+    /// </summary>
+    private async Task<T> RefetchAsync<T>(T fromEvent, Func<T, Task<T>> fetch) where T : class
+    {
+        try
+        {
+            return await fetch(fromEvent);
+        }
+        catch (StripeException ex) when (ex.StripeError?.Code == "resource_missing")
+        {
+            _logger.LogWarning("{Type} from the event no longer exists in Stripe; using the event payload", typeof(T).Name);
+            return fromEvent;
+        }
+    }
+
+    private async Task<WebhookOutcome> HandleInvoiceAsync(Invoice invoice, DateTimeOffset created, string eventId, string eventType, CancellationToken ct)
     {
         // Re-fetch with the SDK's API version: the payload shape depends on the webhook endpoint's version (e.g. invoice → subscription link).
         try
@@ -233,6 +262,13 @@ public class StripeWebhookProcessor
             PeriodEnd = new DateTimeOffset(DateTime.SpecifyKind(invoice.PeriodEnd, DateTimeKind.Utc)),
             StripeCreatedAt = new DateTimeOffset(DateTime.SpecifyKind(invoice.Created, DateTimeKind.Utc)),
         }, ct);
+
+        if (eventType == "invoice.payment_failed")
+        {
+            BillingMetrics.PaymentFailed(product ?? "unknown");
+            _logger.LogWarning("Payment failed for invoice {InvoiceId} (org {OrgId}, product {Product}, attempt {Attempt})", invoice.Id, customer.OrgId, product,
+                invoice.AttemptCount);
+        }
 
         // Payment success / failure moves the subscription status (active / past_due / unpaid): re-sync it.
         if (subscriptionId is not null)

@@ -14,7 +14,8 @@ namespace NexaApi.Tests.Billing;
 public class UsageLedgerIntegrationTests : IAsyncLifetime
 {
     private static readonly string? Connection = Environment.GetEnvironmentVariable("NEXA_BILLING_IT_CONNECTION");
-    private readonly Guid _org = Guid.NewGuid();
+    private BillingTestData? _data;
+    private Guid _org;
     private UsageLedger? _ledger;
 
     private sealed class Factory : IDbConnectionFactory
@@ -25,21 +26,15 @@ public class UsageLedgerIntegrationTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         if (Connection is null) return;
-        await using var c = new SqlConnection(Connection);
-        var db = await c.ExecuteScalarAsync<string>("SELECT DB_NAME()");
-        if (db is null || !db.Contains("dev", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException($"Refusing to run integration tests on '{db}'.");
-        await c.ExecuteAsync("INSERT INTO organizations (id, name, slug, status, created_at, updated_at) VALUES (@Id, @Name, @Slug, 'active', SYSUTCDATETIME(), SYSUTCDATETIME())",
-            new { Id = _org, Name = $"it-ledger-{_org:N}", Slug = $"it-ledger-{_org:N}" });
+        await BillingTestData.RequireDevDatabaseAsync(Connection);
+        _data = new BillingTestData(Connection);
+        _org = await _data.CreateOrganizationAsync();
         _ledger = new UsageLedger(new Factory());
     }
 
     public async Task DisposeAsync()
     {
-        if (Connection is null) return;
-        await using var c = new SqlConnection(Connection);
-        // Ledger tables have no FK to organizations: clean them explicitly.
-        await c.ExecuteAsync(@"DELETE FROM usage_events WHERE org_id = @Id; DELETE FROM credit_transactions WHERE org_id = @Id;
-                               DELETE FROM organizations WHERE id = @Id;", new { Id = _org });
+        if (_data is not null) await _data.CleanupAsync();
     }
 
     private LedgerScope Scope(decimal? limit, string? creditType = null, bool cost = false, decimal? budget = null) =>
@@ -121,6 +116,56 @@ public class UsageLedgerIntegrationTests : IAsyncLifetime
         Assert.True(ok.Success);
         Assert.False(over.Success);
         Assert.Equal("ai_budget_exceeded", over.Reason);
+    }
+
+    [SkippableIntegrationFact]
+    public async Task Purchased_credits_cannot_bypass_the_cost_budget()
+    {
+        // 1M purchased tokens that carry NO cost budget, plan budget exhausted (0): a cost-bearing AI call must be refused.
+        await using (var c = new SqlConnection(Connection))
+            await c.ExecuteAsync(@"
+                INSERT INTO credit_grants (id, org_id, product_key, credit_type, source, original_amount, remaining_amount, reserved_amount, cost_budget_usd, cost_remaining_usd,
+                                           status, granted_at, expires_at, idempotency_key)
+                VALUES (NEWID(), @Org, 'nexthire', 'ai_tokens', 'adjustment', 1000000, 1000000, 0, 0, 0, 'active', SYSUTCDATETIME(), DATEADD(MONTH, 12, SYSUTCDATETIME()), CONCAT('it-', NEWID()))",
+                new { Org = _org });
+        var scope = Scope(limit: 0, creditType: "ai_tokens", cost: true, budget: 0m);
+        var blocked = await _ledger!.ReserveAsync(scope, 1000, 0.01m, "no-budget", null, DateTimeOffset.UtcNow.AddMinutes(5), default);
+        Assert.False(blocked.Success);
+        Assert.Equal("ai_budget_exceeded", blocked.Reason);
+
+        // With a budget extension of 0.05 USD the same credits can be used up to that cost, not beyond.
+        await using (var c = new SqlConnection(Connection))
+            await c.ExecuteAsync("UPDATE credit_grants SET cost_budget_usd = 0.05, cost_remaining_usd = 0.05 WHERE org_id = @Org", new { Org = _org });
+        Assert.True((await _ledger.ReserveAsync(scope, 1000, 0.04m, "within", null, DateTimeOffset.UtcNow.AddMinutes(5), default)).Success);
+        var over = await _ledger.ReserveAsync(scope, 1000, 0.02m, "over", null, DateTimeOffset.UtcNow.AddMinutes(5), default);
+        Assert.False(over.Success);
+        Assert.Equal("ai_budget_exceeded", over.Reason);
+    }
+
+    [SkippableIntegrationFact]
+    public async Task Cleanup_only_touches_records_owned_by_the_test_run()
+    {
+        var other = new BillingTestData(Connection!);
+        var bystander = await other.CreateOrganizationAsync();
+        try
+        {
+            var bystanderScope = new LedgerScope(bystander, "nexthire", "nexthire.messaging.email.monthly",
+                new UsagePeriod(new(2026, 12, 1, 0, 0, 0, TimeSpan.Zero), new(2027, 1, 1, 0, 0, 0, TimeSpan.Zero)), 100, null, false, null);
+            await _ledger!.RecordAsync(bystanderScope, 5, 0m, "bystander-usage", "test", null, DateTimeOffset.UtcNow, null, default);
+
+            // This run cannot delete an organization owned by another run...
+            await Assert.ThrowsAsync<InvalidOperationException>(() => _data!.DeleteAsync(bystander));
+            // ...and cleaning up this run leaves the other run's organization and ledger rows untouched.
+            await _data!.CleanupAsync();
+            await using var c = new SqlConnection(Connection);
+            Assert.Equal(0, await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM organizations WHERE id = @Id", new { Id = _org }));
+            Assert.Equal(1, await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM organizations WHERE id = @Id", new { Id = bystander }));
+            Assert.Equal(1, await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM usage_events WHERE org_id = @Id", new { Id = bystander }));
+        }
+        finally
+        {
+            await other.CleanupAsync();
+        }
     }
 }
 

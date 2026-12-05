@@ -21,9 +21,15 @@ public interface IStripeGateway
     Task<string> CreatePortalSessionAsync(string customerId, string returnUrl, string? configurationId, CancellationToken ct);
     Task<Subscription> GetSubscriptionAsync(string subscriptionId, CancellationToken ct);
     Task<Invoice> GetInvoiceAsync(string invoiceId, CancellationToken ct);
+    Task<Session> GetCheckoutSessionAsync(string sessionId, CancellationToken ct);
+    Task<Charge> GetChargeAsync(string chargeId, CancellationToken ct);
+    Task<Dispute> GetDisputeAsync(string disputeId, CancellationToken ct);
     Task<Subscription> ChangeSubscriptionPriceAsync(string subscriptionId, string itemId, string newPriceId, string prorationBehavior, string idempotencyKey, CancellationToken ct);
     Task<StripeChangePreview> PreviewChangeAsync(string customerId, string subscriptionId, string itemId, string newPriceId, string prorationBehavior, CancellationToken ct);
-    Task<string> ScheduleChangeAtPeriodEndAsync(Subscription subscription, string currentPriceId, string newPriceId, string newInterval, CancellationToken ct);
+    Task<string> ScheduleChangeAtPeriodEndAsync(Subscription subscription, string planItemId, string newPriceId, string newInterval, CancellationToken ct);
+    /// <summary>Adds, updates (quantity) or removes (quantity 0) one recurring add-on item of a subscription.</summary>
+    Task<Subscription> SetSubscriptionItemQuantityAsync(string subscriptionId, string? itemId, string priceId, int quantity, string prorationBehavior,
+        bool requirePayment, string idempotencyKey, CancellationToken ct);
     Task ReleaseScheduleAsync(string scheduleId, CancellationToken ct);
     Task<Subscription> SetCancelAtPeriodEndAsync(string subscriptionId, bool cancel, CancellationToken ct);
     Task<Subscription> CreateInvoicedSubscriptionAsync(string customerId, string priceId, int daysUntilDue, IDictionary<string, string> metadata, string idempotencyKey, CancellationToken ct);
@@ -130,6 +136,12 @@ public class StripeGateway : IStripeGateway
 
     public Task<Invoice> GetInvoiceAsync(string invoiceId, CancellationToken ct) => new InvoiceService(Client).GetAsync(invoiceId, null, null, ct);
 
+    public Task<Session> GetCheckoutSessionAsync(string sessionId, CancellationToken ct) => new SessionService(Client).GetAsync(sessionId, null, null, ct);
+
+    public Task<Charge> GetChargeAsync(string chargeId, CancellationToken ct) => new ChargeService(Client).GetAsync(chargeId, null, null, ct);
+
+    public Task<Dispute> GetDisputeAsync(string disputeId, CancellationToken ct) => new DisputeService(Client).GetAsync(disputeId, null, null, ct);
+
     public Task<Subscription> ChangeSubscriptionPriceAsync(string subscriptionId, string itemId, string newPriceId, string prorationBehavior, string idempotencyKey,
         CancellationToken ct) =>
         new SubscriptionService(Client).UpdateAsync(subscriptionId, new SubscriptionUpdateOptions
@@ -157,7 +169,7 @@ public class StripeGateway : IStripeGateway
         return new StripeChangePreview(invoice.AmountDue, invoice.Currency, invoice.NextPaymentAttempt, lines);
     }
 
-    public async Task<string> ScheduleChangeAtPeriodEndAsync(Subscription subscription, string currentPriceId, string newPriceId, string newInterval, CancellationToken ct)
+    public async Task<string> ScheduleChangeAtPeriodEndAsync(Subscription subscription, string planItemId, string newPriceId, string newInterval, CancellationToken ct)
     {
         var schedules = new SubscriptionScheduleService(Client);
         var scheduleId = subscription.ScheduleId;
@@ -165,21 +177,23 @@ public class StripeGateway : IStripeGateway
             ? await schedules.CreateAsync(new SubscriptionScheduleCreateOptions { FromSubscription = subscription.Id }, Idem($"nexa-schedule-{subscription.Id}-{newPriceId}"), ct)
             : await schedules.GetAsync(scheduleId, null, null, ct);
         var current = schedule.Phases.First();
+        var items = subscription.Items?.Data ?? new List<SubscriptionItem>();
+        // Phase 1 keeps every current item (plan + recurring add-ons). Phase 2 swaps the plan price and carries the add-ons over
+        // when their billing interval matches the new plan interval (Stripe requires one interval per subscription).
+        var phase1 = items.Select(i => new SubscriptionSchedulePhaseItemOptions { Price = i.Price.Id, Quantity = i.Quantity }).ToList();
+        var phase2 = new List<SubscriptionSchedulePhaseItemOptions> { new() { Price = newPriceId, Quantity = 1 } };
+        phase2.AddRange(items.Where(i => i.Id != planItemId && string.Equals(i.Price.Recurring?.Interval, newInterval, StringComparison.Ordinal))
+            .Select(i => new SubscriptionSchedulePhaseItemOptions { Price = i.Price.Id, Quantity = i.Quantity }));
         await schedules.UpdateAsync(schedule.Id, new SubscriptionScheduleUpdateOptions
         {
             EndBehavior = "release",
             ProrationBehavior = "none",
             Phases = new List<SubscriptionSchedulePhaseOptions>
             {
+                new() { StartDate = current.StartDate, EndDate = current.EndDate, Items = phase1 },
                 new()
                 {
-                    StartDate = current.StartDate,
-                    EndDate = current.EndDate,
-                    Items = new List<SubscriptionSchedulePhaseItemOptions> { new() { Price = currentPriceId, Quantity = 1 } },
-                },
-                new()
-                {
-                    Items = new List<SubscriptionSchedulePhaseItemOptions> { new() { Price = newPriceId, Quantity = 1 } },
+                    Items = phase2,
                     // One billing cycle of the new price; with end_behavior=release the subscription then continues on it.
                     Duration = new SubscriptionSchedulePhaseDurationOptions { Interval = newInterval, IntervalCount = 1 },
                 },
@@ -187,6 +201,22 @@ public class StripeGateway : IStripeGateway
             Metadata = new Dictionary<string, string> { ["nexa_pending_price"] = newPriceId },
         }, null, ct);
         return schedule.Id;
+    }
+
+    public Task<Subscription> SetSubscriptionItemQuantityAsync(string subscriptionId, string? itemId, string priceId, int quantity, string prorationBehavior,
+        bool requirePayment, string idempotencyKey, CancellationToken ct)
+    {
+        var item = quantity == 0
+            ? new SubscriptionItemOptions { Id = itemId, Deleted = true }
+            : itemId is null ? new SubscriptionItemOptions { Price = priceId, Quantity = quantity } : new SubscriptionItemOptions { Id = itemId, Quantity = quantity };
+        return new SubscriptionService(Client).UpdateAsync(subscriptionId, new SubscriptionUpdateOptions
+        {
+            Items = new List<SubscriptionItemOptions> { item },
+            ProrationBehavior = prorationBehavior,
+            // Increases take effect only once paid; decreases never need a payment.
+            PaymentBehavior = requirePayment ? "pending_if_incomplete" : null,
+            Expand = new List<string> { "items.data.price" },
+        }, Idem(idempotencyKey), ct);
     }
 
     public async Task ReleaseScheduleAsync(string scheduleId, CancellationToken ct) =>

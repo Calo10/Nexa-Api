@@ -146,8 +146,7 @@ public class BillingAccountService
         }
 
         var stripeSub = await _stripe.GetSubscriptionAsync(sub.StripeSubscriptionId!, ct);
-        var currentPriceId = stripeSub.Items.Data.First(i => i.Id == sub.StripeSubscriptionItemId).Price.Id;
-        var scheduleId = await _stripe.ScheduleChangeAtPeriodEndAsync(stripeSub, currentPriceId, targetPrice.StripePriceId!, targetPrice.BillingInterval, ct);
+        var scheduleId = await _stripe.ScheduleChangeAtPeriodEndAsync(stripeSub, sub.StripeSubscriptionItemId!, targetPrice.StripePriceId!, targetPrice.BillingInterval, ct);
         await _orgs.SetPendingChangeAsync(sub.Id, targetPrice.Id, sub.CurrentPeriodEnd, scheduleId, ct);
         await _orgs.AddBillingEventAsync(orgId, product, "subscription.downgrade_scheduled", sub.Id,
             new { from = sub.PlanKey, to = targetPlan.Key, toInterval = targetPrice.BillingInterval, effectiveAt = sub.CurrentPeriodEnd, scheduleId }, actor, null, null, ct);
@@ -184,6 +183,70 @@ public class BillingAccountService
         await _orgs.AddBillingEventAsync(orgId, product, "subscription.reactivated", sub.Id, new { }, $"user:{userId}", null, null, ct);
         return new { status = "active" };
     }
+
+    // ================================================================== recurring add-ons
+    /// <summary>
+    /// Sets the quantity of a recurring add-on (0 removes it). Stripe subscriptions get an extra subscription item
+    /// (increase: prorated and applied once paid; decrease/removal: immediate, prorated credit). Manual subscriptions are
+    /// administered without Stripe. Removing capacity never deletes business data: products only stop creating new resources
+    /// above the limit.
+    /// </summary>
+    public async Task<object> SetRecurringAddonAsync(Guid orgId, string actor, string product, string addonCode, int quantity, bool asAdmin,
+        string idempotencyKey, CancellationToken ct)
+    {
+        if (quantity is < 0 or > 100) throw BillingException.BadRequest("Quantity must be between 0 and 100.");
+        await RequireOrgAsync(orgId, ct);
+        var addon = await _catalog.GetAddonByCodeAsync(addonCode, ct);
+        if (addon is null || !addon.IsActive || !string.Equals(addon.ProductKey, product, StringComparison.OrdinalIgnoreCase) || (!addon.IsPublic && !asAdmin))
+            throw BillingException.NotFound($"Add-on '{addonCode}' is not available for {product}.");
+        if (addon.Kind != "recurring") throw BillingException.BadRequest("Only recurring add-ons can be added to a subscription; buy credit packs through checkout.");
+
+        var sub = await _orgs.GetSubscriptionAsync(orgId, product, ct) ?? throw BillingException.NotFound("The organization has no subscription for this product.");
+        if (quantity > 0 && sub.Status is not (SubscriptionStatus.Active or SubscriptionStatus.Trialing))
+            throw BillingException.Conflict($"Add-ons cannot be added while the subscription is {sub.Status}.", "subscription_not_active");
+        if (addon.RequiresFeatureKey is { } required && quantity > 0)
+        {
+            var ctx = await _entitlements.LoadContextAsync(orgId, product, ct);
+            if (ctx.Entitlements.Get(FeatureKeys.Short(product, required)) is { Enabled: false })
+                throw new BillingException(403, "feature_not_included", $"The current plan does not include '{FeatureKeys.Short(product, required)}'.");
+        }
+        var current = await _orgs.GetActiveAddonAsync(orgId, product, addon.Id, ct);
+        var previous = current?.Quantity ?? 0;
+        if (previous == quantity) return new { addon = addon.Code, quantity, status = "unchanged" };
+
+        if (sub.BillingMode == "manual" || sub.StripeSubscriptionId is null)
+        {
+            if (!asAdmin) throw BillingException.Conflict("This subscription is managed by CreativeOne. Contact your account manager.", "managed_subscription");
+            var manualPrice = (await _catalog.ListAddonPricesAsync(new[] { addon.Id }, ct)).FirstOrDefault(p => p.BillingInterval == sub.BillingInterval)
+                              ?? (await _catalog.ListAddonPricesAsync(new[] { addon.Id }, ct)).FirstOrDefault();
+            await _orgs.SetManualAddonAsync(orgId, product, addon.Id, manualPrice?.Id, quantity, _clock.GetUtcNow(), ct);
+            await AddonEventAsync(orgId, product, sub.Id, addon.Code, previous, quantity, "manual", actor, ct);
+            EntitlementService.Invalidate(orgId);
+            return new { addon = addon.Code, quantity, status = "applied", billing = "manual" };
+        }
+
+        if (!asAdmin) await RequireStripeSubscriptionAsync(orgId, product, ct);
+        if (sub.PendingPlanPriceId is not null)
+            throw BillingException.Conflict("Cancel the pending plan change before changing add-ons.", "pending_plan_change");
+        // A schedule left over from an already applied downgrade (last phase, end_behavior=release) would not keep item changes: release it first.
+        if (sub.StripeScheduleId is not null) await _stripe.ReleaseScheduleAsync(sub.StripeScheduleId, ct);
+        var price = (await _catalog.ListAddonPricesAsync(new[] { addon.Id }, ct)).FirstOrDefault(p => p.BillingInterval == sub.BillingInterval && p.Currency == "USD");
+        if (price is null)
+            throw BillingException.Conflict($"The add-on has no {sub.BillingInterval}ly price; it can only be combined with matching plans.", "addon_interval_not_supported");
+        if (string.IsNullOrEmpty(price.StripePriceId)) throw BillingException.Conflict("The add-on price is not synchronized with Stripe yet.", "price_not_synced");
+
+        var increase = quantity > previous;
+        var updated = await _stripe.SetSubscriptionItemQuantityAsync(sub.StripeSubscriptionId, current?.StripeSubscriptionItemId, price.StripePriceId, quantity,
+            increase ? _options.Stripe.UpgradeProrationBehavior : "create_prorations", increase, $"nexa-addon-{sub.Id}-{addon.Code}-{idempotencyKey}", ct);
+        await _sync.ApplyAsync(updated, _clock.GetUtcNow(), null, ct);
+        var pendingPayment = updated.PendingUpdate is not null;
+        await AddonEventAsync(orgId, product, sub.Id, addon.Code, previous, quantity, pendingPayment ? "pending_payment" : "stripe", actor, ct);
+        return new { addon = addon.Code, quantity, status = pendingPayment ? "pending_payment" : "applied", billing = "stripe" };
+    }
+
+    private Task AddonEventAsync(Guid orgId, string product, Guid subscriptionId, string code, int from, int to, string mode, string actor, CancellationToken ct) =>
+        _orgs.AddBillingEventAsync(orgId, product, to == 0 ? "addon.removed" : from == 0 ? "addon.added" : "addon.quantity_changed", subscriptionId,
+            new { addon = code, from, to, mode }, actor, null, null, ct);
 
     // ================================================================== helpers
     private async Task<(SubscriptionRow Sub, PlanPriceRow Current, PlanRow TargetPlan, PlanPriceRow TargetPrice, PlanChangeKind Kind)> PrepareChangeAsync(

@@ -47,6 +47,8 @@ public class AiUsageService
 
     public async Task<AiReserveResult> ReserveAsync(Guid orgId, string product, AiReserveRequest req, string idempotencyKey, string? correlationId, CancellationToken ct)
     {
+        using var activity = BillingMetrics.Start("billing.ai.reserve", product, FeatureKeys.AiTokensMonthly);
+        activity?.SetTag("ai.model", req.Model);
         if (string.IsNullOrWhiteSpace(idempotencyKey)) throw BillingException.BadRequest("An Idempotency-Key is required.", "idempotency_key_required");
         if (req.EstimatedInputTokens < 0 || req.EstimatedOutputTokens < 0 || req.EstimatedInputTokens + req.EstimatedOutputTokens <= 0)
             throw BillingException.BadRequest("Estimated tokens must be positive.");
@@ -138,15 +140,16 @@ public class AiUsageService
         };
     }
 
-    private LedgerScope BuildAiScope(BillingContext ctx, bool requireFullAccess = true)
+    internal static LedgerScope BuildAiScope(BillingContext ctx, bool requireFullAccess = true)
     {
         var ai = ctx.Entitlements.Get("ai.enabled");
         if (requireFullAccess && ai is not null && !ai.Enabled && ctx.Access.Level != AccessLevel.None)
             throw new BillingException(403, "feature_not_included", "AI is not included in the current plan.");
         var scope = UsageService.BuildScope(ctx, FeatureKeys.AiTokensMonthly, requireFullAccess);
         var budget = ctx.Entitlements.Get(FeatureKeys.AiBudgetMonthly);
-        // Budget not configured for the plan = cost is tracked but not capped; an explicit 0 blocks cost-bearing calls.
-        decimal? costBudget = budget is null || budget.Source == "none" || budget.Unlimited ? null : budget.Limit ?? 0m;
+        // Fail safe: a plan without an explicit AI budget gets 0 (only budget carried by purchased credits can be used).
+        // Unlimited cost requires an explicit {"limit":-1}.
+        decimal? costBudget = budget is not null && budget.Source != "none" && budget.Unlimited ? null : budget?.Limit ?? 0m;
         return scope with { TrackCost = true, CostBudget = costBudget };
     }
 
