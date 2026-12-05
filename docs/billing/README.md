@@ -27,7 +27,7 @@ The legacy `v1/billing/subscription|checkout|cancel|webhooks/stripe` endpoints a
 | `scripts/billing` | `001-billing-schema.sql` (additive, idempotent), `002-billing-seed-nexthire.sql` (catalog seed, idempotent). |
 | `tests/NexaApi.Tests` | xUnit: domain unit tests + opt-in DB integration tests for the ledger. |
 
-Other documents: [API](api.md) · [Operations](operations.md) · [Pending decisions](pending-decisions.md) · [Commercial matrix](commercial-matrix.md) · [NextHire feature availability](nexthire-feature-availability.md) · [AI pricing and profitability](ai-pricing-and-profitability.md) · [Stripe setup checklist](stripe-setup-checklist.md) · [Legacy migration](legacy-migration.md).
+Other documents: [Admin console](admin-console.md) · [API](api.md) · [Operations](operations.md) · [Pending decisions](pending-decisions.md) · [Commercial matrix](commercial-matrix.md) · [NextHire feature availability](nexthire-feature-availability.md) · [AI pricing and profitability](ai-pricing-and-profitability.md) · [Stripe setup checklist](stripe-setup-checklist.md) · [Legacy migration](legacy-migration.md).
 
 ## Data model
 
