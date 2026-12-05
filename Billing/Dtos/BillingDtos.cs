@@ -100,6 +100,7 @@ public static class BillingViews
                 resetPeriod = f.ResetPeriod,
                 rollout = f.RolloutStatus,
                 source = customerView ? null : f.Source,
+                customerVisible = f.IsCustomerVisible,
             }),
         resolvedAt = e.ResolvedAt,
     };
