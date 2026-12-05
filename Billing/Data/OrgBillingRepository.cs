@@ -424,6 +424,17 @@ public class OrgBillingRepository
             }, cancellationToken: ct));
     }
 
+    /// <summary>Records a Stripe-driven billing event once per (Stripe event, type): webhook replays do not duplicate it.</summary>
+    public async Task AddStripeBillingEventOnceAsync(Guid? orgId, string? productKey, string type, object data, string stripeEventId, CancellationToken ct)
+    {
+        using var c = _db.CreateConnection();
+        await c.ExecuteAsync(new CommandDefinition(@"
+            INSERT INTO billing_events (id, org_id, product_key, type, subscription_id, actor, stripe_event_id, correlation_id, data_json, created_at)
+            SELECT NEWID(), @OrgId, @Product, @Type, NULL, 'stripe', @EventId, NULL, @Data, SYSUTCDATETIME()
+            WHERE NOT EXISTS (SELECT 1 FROM billing_events WHERE stripe_event_id = @EventId AND type = @Type)",
+            new { OrgId = orgId, Product = productKey, Type = type, EventId = stripeEventId, Data = JsonSerializer.Serialize(data) }, cancellationToken: ct));
+    }
+
     public async Task<List<object>> ListBillingEventsAsync(Guid orgId, string? productKey, int take, CancellationToken ct)
     {
         using var c = _db.CreateConnection();

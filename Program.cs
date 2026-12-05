@@ -152,6 +152,13 @@ builder.Services.AddAuthentication(options =>
         },
         OnMessageReceived = context =>
         {
+            // Organization JWTs are never valid on the billing administration API (platform-admin tokens are handled by their own scheme).
+            if (context.Request.Path.StartsWithSegments("/v1/admin/billing"))
+            {
+                context.NoResult();
+                return Task.CompletedTask;
+            }
+
             // Skip JWT processing for Stripe webhook endpoint (Stripe doesn't send Authorization headers)
             var path = context.HttpContext.Request.Path.Value ?? "";
             if (path.Contains("/webhooks/stripe", StringComparison.OrdinalIgnoreCase))
@@ -195,7 +202,9 @@ builder.Services.AddCors(options =>
 {
     options.AddDefaultPolicy(policy =>
     {
-        policy.WithOrigins("http://localhost:5000")
+        // Extra origins (e.g. the Nexa admin console) come from configuration: Cors:AllowedOrigins.
+        var extraOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
+        policy.WithOrigins(new[] { "http://localhost:5000" }.Concat(extraOrigins).ToArray())
               .AllowAnyMethod()
               .AllowAnyHeader()
               .AllowCredentials();

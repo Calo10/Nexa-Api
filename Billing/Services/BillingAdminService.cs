@@ -218,7 +218,7 @@ public partial class BillingAdminService
     public async Task<object> CreateCustomSubscriptionAsync(Guid orgId, CustomSubscriptionRequest req, string actor, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(req.Reason)) throw BillingException.BadRequest("A reason is required.");
-        if (req.BillingMode is not ("manual" or "stripe")) throw BillingException.BadRequest("billingMode must be manual or stripe.");
+        if (req.BillingMode is not ("manual" or "stripe" or "checkout")) throw BillingException.BadRequest("billingMode must be manual, stripe or checkout.");
         if (req.Interval is not (BillingInterval.Month or BillingInterval.Year)) throw BillingException.BadRequest("Interval must be month or year.");
         if (req.AmountMinor < 0) throw BillingException.BadRequest("Amount cannot be negative.");
         if (req.ContractEndsAt is not null && req.ContractEndsAt <= (req.ContractStartsAt ?? _clock.GetUtcNow()))
@@ -269,6 +269,11 @@ public partial class BillingAdminService
         var stripePrice = await _stripe.CreatePriceAsync(stripeProduct.Id, req.AmountMinor, req.Currency, req.Interval, price.LookupKey,
             new Dictionary<string, string> { ["nexa_plan"] = key, ["nexa_plan_price_id"] = price.Id.ToString() }, $"nexa-plan-price-{price.Id}", ct);
         await _catalog.SetPlanPriceStripeIdAsync(price.Id, stripePrice.Id, ct);
+        if (req.BillingMode == "checkout")
+        {
+            // Payment link: access starts only when Stripe confirms the payment (webhooks). Nothing is e-mailed by Nexa.
+            return new { planKey = key, planId, priceId = price.Id, billingMode = "checkout", checkoutRequired = true };
+        }
         var stripeSub = await _stripe.CreateInvoicedSubscriptionAsync(customer.StripeCustomerId, stripePrice.Id, Math.Clamp(req.DaysUntilDue, 1, 90),
             new Dictionary<string, string> { ["nexa_org_id"] = orgId.ToString(), ["nexa_product"] = product, ["nexa_custom"] = "true" }, $"nexa-custom-sub-{planId}", ct);
         await _orgs.AddBillingEventAsync(orgId, product, "subscription.custom_created", null,
@@ -330,7 +335,7 @@ public partial class BillingAdminService
     }
 
     // ================================================================== helpers
-    private async Task<Dictionary<string, string>> ValidateEntitlementsAsync(string product, Dictionary<string, string> input, CancellationToken ct)
+    public async Task<Dictionary<string, string>> ValidateEntitlementsAsync(string product, Dictionary<string, string> input, CancellationToken ct)
     {
         var features = (await _catalog.ListFeaturesAsync(product, ct)).ToDictionary(f => f.Key, StringComparer.OrdinalIgnoreCase);
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

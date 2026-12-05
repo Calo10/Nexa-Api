@@ -68,6 +68,29 @@ public sealed record EffectiveEntitlements(
     public EffectiveFeature? Get(string shortKey) => Features.TryGetValue(shortKey, out var f) ? f : null;
 }
 
+public sealed record AddonExplanation(bool? Enabled, decimal? LimitPerUnit, int Quantity, decimal? Contribution);
+
+public sealed record OverrideExplanation(bool? Enabled, decimal? Limit, DateTimeOffset? EffectiveFrom, DateTimeOffset? ExpiresAt);
+
+public sealed record EntitlementExplanation(
+    string Key,
+    string ValueType,
+    string? DisplayName,
+    string? Category,
+    string RolloutStatus,
+    bool? PlanEnabled,
+    decimal? PlanLimit,
+    IReadOnlyList<AddonExplanation> Addons,
+    OverrideExplanation? Override,
+    string? Restriction,
+    bool EffectiveEnabled,
+    decimal? EffectiveLimit,
+    bool Unlimited,
+    long? Used,
+    long? Reserved,
+    decimal? Remaining,
+    string Source);
+
 public sealed record EntitlementDecision(
     bool Allowed,
     string Reason,
@@ -149,6 +172,37 @@ public static class EntitlementResolver
         return new EffectiveEntitlements(
             input.OrganizationId, input.ProductCode, input.SubscriptionStatus, input.PlanKey, input.PlanName, input.BillingInterval,
             input.Access.Level, input.Access.Reason, input.Access.GraceEndsAt, input.Period, result, now);
+    }
+
+    /// <summary>
+    /// Explains each effective value: base plan value, every add-on contribution (per unit × quantity), the active override and the
+    /// access / rollout restriction, using the same inputs and combination rules as <see cref="Resolve"/>.
+    /// </summary>
+    public static IReadOnlyList<EntitlementExplanation> Explain(EntitlementInputs input, EffectiveEntitlements resolved)
+    {
+        var list = new List<EntitlementExplanation>();
+        var now = resolved.ResolvedAt;
+        foreach (var feature in input.Features)
+        {
+            var shortKey = FeatureKeys.Short(input.ProductCode, feature.Key);
+            if (!resolved.Features.TryGetValue(shortKey, out var effective)) continue;
+            input.PlanValues.TryGetValue(feature.Key, out var planValue);
+            var addons = input.Addons.Where(a => string.Equals(a.FeatureKey, feature.Key, StringComparison.OrdinalIgnoreCase))
+                .Select(a => new AddonExplanation(a.Value.Enabled, a.Value.Limit, a.Quantity,
+                    feature.ValueType == FeatureValueType.Boolean ? null
+                    : a.Value.Limit == EntitlementValue.Unlimited ? EntitlementValue.Unlimited : (a.Value.Limit ?? 0m) * Math.Max(1, a.Quantity)))
+                .ToList();
+            var ov = input.Overrides.FirstOrDefault(o => string.Equals(o.FeatureKey, feature.Key, StringComparison.OrdinalIgnoreCase) && o.IsActive(now));
+            string? restriction = input.Access.Level == AccessLevel.None ? $"access:{input.Access.Reason}"
+                : feature.RolloutStatus == RolloutStatus.Disabled ? "rollout:disabled"
+                : input.Access.Level != AccessLevel.Full ? $"restricted:{input.Access.Reason}" : null;
+            list.Add(new EntitlementExplanation(shortKey, feature.ValueType, feature.DisplayName, feature.Category, feature.RolloutStatus,
+                input.PlanValues.ContainsKey(feature.Key) ? planValue.Enabled : null,
+                input.PlanValues.ContainsKey(feature.Key) ? planValue.Limit : null,
+                addons, ov is null ? null : new OverrideExplanation(ov.Value.Enabled, ov.Value.Limit, ov.EffectiveFrom, ov.ExpiresAt),
+                restriction, effective.Enabled, effective.Limit, effective.Unlimited, effective.Used, effective.Reserved, effective.Remaining, effective.Source));
+        }
+        return list;
     }
 
     internal static EntitlementValue Combine(string valueType, EntitlementValue current, EntitlementValue addon, int quantity)

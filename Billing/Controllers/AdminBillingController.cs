@@ -11,12 +11,13 @@ using NexaApi.Billing.Stripe;
 namespace NexaApi.Billing.Controllers;
 
 /// <summary>
-/// CreativeOne administration (console → billing). Auth: X-Nexa-Service-Key with scope billing.admin.
-/// The human operator is passed in X-Nexa-Actor (e.g. the admin's email) and recorded in the audit trail.
+/// CreativeOne administration (console → billing). Auth: a platform-admin token (permissions from dbo.platform_admins + grants)
+/// or X-Nexa-Service-Key with scope billing.admin (all permissions; the operator may be relayed in X-Nexa-Actor).
+/// Every route requires a specific billing permission (see BillingPermissions).
 /// </summary>
 [ApiController]
 [Route("v1/admin/billing")]
-[Authorize(Policy = ServiceAuth.AdminPolicy)]
+[Authorize(Policy = BillingPermissions.ConsolePolicy)]
 [EnableRateLimiting(BillingModule.AdminRateLimit)]
 [TypeFilter(typeof(BillingExceptionFilter))]
 public class AdminBillingController : ControllerBase
@@ -50,18 +51,10 @@ public class AdminBillingController : ControllerBase
         _maintenance = hosted.OfType<BillingMaintenanceWorker>().FirstOrDefault();
     }
 
-    private string Actor
-    {
-        get
-        {
-            var client = User.FindFirst(ServiceAuth.ClientClaim)?.Value ?? "unknown";
-            var human = Request.Headers["X-Nexa-Actor"].ToString();
-            human = new string(human.Where(ch => !char.IsControl(ch)).Take(150).ToArray());
-            return string.IsNullOrWhiteSpace(human) ? $"service:{client}" : $"service:{client}/{human}";
-        }
-    }
+    private string Actor => BillingActor.Of(HttpContext);
 
     // ------------------------------------------------------------------ catalog
+    [Authorize(Policy = BillingPolicies.PlansRead)]
     [HttpGet("catalog")]
     public async Task<IActionResult> Catalog([FromQuery] string? product, CancellationToken ct)
     {
@@ -83,9 +76,11 @@ public class AdminBillingController : ControllerBase
         });
     }
 
+    [Authorize(Policy = BillingPolicies.PlansRead)]
     [HttpGet("products/{product}/features")]
     public async Task<IActionResult> Features(string product, CancellationToken ct) => Ok(await _catalog.ListFeaturesAsync(product.ToLowerInvariant(), ct));
 
+    [Authorize(Policy = BillingPolicies.FeaturesManage)]
     [HttpPatch("features/{featureKey}")]
     public async Task<IActionResult> UpdateFeature(string featureKey, [FromBody] UpdateFeatureRequest body, CancellationToken ct)
     {
@@ -93,6 +88,7 @@ public class AdminBillingController : ControllerBase
         return NoContent();
     }
 
+    [Authorize(Policy = BillingPolicies.PlansManage)]
     [HttpPost("plans")]
     public async Task<IActionResult> CreatePlan([FromBody] CreatePlanRequest body, CancellationToken ct)
     {
@@ -101,6 +97,7 @@ public class AdminBillingController : ControllerBase
         return Ok(new { id });
     }
 
+    [Authorize(Policy = BillingPolicies.PlansManage)]
     [HttpPatch("plans/{planKey}")]
     public async Task<IActionResult> UpdatePlan(string planKey, [FromBody] UpdatePlanRequest body, CancellationToken ct)
     {
@@ -108,6 +105,7 @@ public class AdminBillingController : ControllerBase
         return NoContent();
     }
 
+    [Authorize(Policy = BillingPolicies.FeaturesManage)]
     [HttpPut("plans/{planKey}/entitlements")]
     public async Task<IActionResult> SetPlanEntitlements(string planKey, [FromBody] PlanEntitlementsRequest body, CancellationToken ct)
     {
@@ -115,11 +113,13 @@ public class AdminBillingController : ControllerBase
         return NoContent();
     }
 
+    [Authorize(Policy = BillingPolicies.PlansManage)]
     [HttpPost("plans/{planKey}/prices")]
     public async Task<IActionResult> AddPrice(string planKey, [FromBody] AddPriceRequest body, CancellationToken ct) =>
         Ok(await _admin.AddPlanPriceAsync(planKey, body.Interval, string.IsNullOrWhiteSpace(body.Currency) ? "USD" : body.Currency, body.AmountMinor, body.IsPublic, Actor, ct));
 
     /// <summary>Pushes plans / add-on prices to Stripe. dryRun defaults to true: nothing is created unless dryRun=false.</summary>
+    [Authorize(Policy = BillingPolicies.PlansManage)]
     [HttpPost("catalog/sync")]
     public async Task<IActionResult> SyncCatalog([FromQuery] string? product, [FromQuery] bool dryRun = true, CancellationToken ct = default)
     {
@@ -129,6 +129,7 @@ public class AdminBillingController : ControllerBase
     }
 
     // ------------------------------------------------------------------ organizations
+    [Authorize(Policy = BillingPolicies.OrganizationsRead)]
     [HttpGet("orgs/{orgId:guid}")]
     public async Task<IActionResult> Org(Guid orgId, CancellationToken ct)
     {
@@ -145,10 +146,12 @@ public class AdminBillingController : ControllerBase
         });
     }
 
+    [Authorize(Policy = BillingPolicies.OrganizationsRead)]
     [HttpGet("orgs/{orgId:guid}/products/{product}/entitlements")]
     public async Task<IActionResult> OrgEntitlements(Guid orgId, string product, CancellationToken ct) =>
         Ok(BillingViews.Entitlements(await _entitlements.GetAsync(orgId, product, fresh: true, ct), customerView: false));
 
+    [Authorize(Policy = BillingPolicies.OverridesManage)]
     [HttpPut("orgs/{orgId:guid}/products/{product}/overrides/{featureKey}")]
     public async Task<IActionResult> SetOverride(Guid orgId, string product, string featureKey, [FromBody] OverrideRequest body, CancellationToken ct)
     {
@@ -156,6 +159,7 @@ public class AdminBillingController : ControllerBase
         return NoContent();
     }
 
+    [Authorize(Policy = BillingPolicies.OverridesManage)]
     [HttpDelete("orgs/{orgId:guid}/products/{product}/overrides/{featureKey}")]
     public async Task<IActionResult> DeleteOverride(Guid orgId, string product, string featureKey, CancellationToken ct)
     {
@@ -163,6 +167,7 @@ public class AdminBillingController : ControllerBase
         return NoContent();
     }
 
+    [Authorize(Policy = BillingPolicies.SubscriptionsManage)]
     [HttpPost("orgs/{orgId:guid}/products/{product}/suspend")]
     public async Task<IActionResult> Suspend(Guid orgId, string product, [FromBody] SuspendRequest body, CancellationToken ct)
     {
@@ -170,6 +175,7 @@ public class AdminBillingController : ControllerBase
         return NoContent();
     }
 
+    [Authorize(Policy = BillingPolicies.SubscriptionsManage)]
     [HttpPost("orgs/{orgId:guid}/products/{product}/unsuspend")]
     public async Task<IActionResult> Unsuspend(Guid orgId, string product, CancellationToken ct)
     {
@@ -177,18 +183,21 @@ public class AdminBillingController : ControllerBase
         return NoContent();
     }
 
+    [Authorize(Policy = BillingPolicies.SubscriptionsManage)]
     [HttpPost("orgs/{orgId:guid}/products/{product}/manual-plan")]
     public async Task<IActionResult> ManualPlan(Guid orgId, string product, [FromBody] ManualPlanRequest body, CancellationToken ct) =>
         Ok(await _admin.AssignManualPlanAsync(orgId, product.ToLowerInvariant(), body.PlanKey, body.Interval, body.Status, body.PeriodEnd, body.ContractStartsAt,
             body.ContractEndsAt, body.Reason, Actor, ct));
 
     /// <summary>Sets a recurring add-on for an org (published or not; manual subscriptions without Stripe). Quantity 0 removes it.</summary>
+    [Authorize(Policy = BillingPolicies.AddonsManage)]
     [HttpPut("orgs/{orgId:guid}/products/{product}/addons/{addonCode}")]
     public async Task<IActionResult> SetAddon(Guid orgId, string product, string addonCode, [FromBody] RecurringAddonRequest body,
         [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey, CancellationToken ct) =>
         Ok(await _account.SetRecurringAddonAsync(orgId, Actor, product.ToLowerInvariant(), addonCode, body.Quantity, true,
             string.IsNullOrWhiteSpace(idempotencyKey) ? Guid.NewGuid().ToString("N") : idempotencyKey, ct));
 
+    [Authorize(Policy = BillingPolicies.CustomAgreementsManage)]
     [HttpPost("orgs/{orgId:guid}/custom-subscriptions")]
     public async Task<IActionResult> CustomSubscription(Guid orgId, [FromBody] CustomSubscriptionBody body, CancellationToken ct) =>
         Ok(await _admin.CreateCustomSubscriptionAsync(orgId, new CustomSubscriptionRequest(body.ProductCode, body.Name, body.BasePlanKey,
@@ -196,6 +205,7 @@ public class AdminBillingController : ControllerBase
             string.IsNullOrWhiteSpace(body.Currency) ? "USD" : body.Currency, string.IsNullOrWhiteSpace(body.BillingMode) ? "manual" : body.BillingMode,
             body.ContractStartsAt, body.ContractEndsAt, body.DaysUntilDue <= 0 ? 30 : body.DaysUntilDue, body.Reason), Actor, ct));
 
+    [Authorize(Policy = BillingPolicies.AiUsageRead)]
     [HttpGet("orgs/{orgId:guid}/products/{product}/credits")]
     public async Task<IActionResult> Credits(Guid orgId, string product, CancellationToken ct) => Ok(new
     {
@@ -203,6 +213,7 @@ public class AdminBillingController : ControllerBase
         transactions = await _credits.ListTransactionsAsync(orgId, product.ToLowerInvariant(), 100, ct),
     });
 
+    [Authorize(Policy = BillingPolicies.SubscriptionsManage)]
     [HttpPost("orgs/{orgId:guid}/products/{product}/credits")]
     public async Task<IActionResult> GrantCredits(Guid orgId, string product, [FromBody] CreditGrantRequest body,
         [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey, CancellationToken ct)
@@ -213,6 +224,7 @@ public class AdminBillingController : ControllerBase
         return grant is null ? Ok(new { replayed = true }) : Ok(BillingViews.Grant(grant));
     }
 
+    [Authorize(Policy = BillingPolicies.SubscriptionsManage)]
     [HttpPost("orgs/{orgId:guid}/products/{product}/usage/adjust")]
     public async Task<IActionResult> AdjustUsage(Guid orgId, string product, [FromBody] UsageAdjustRequest body,
         [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey, CancellationToken ct)
@@ -221,19 +233,23 @@ public class AdminBillingController : ControllerBase
         return NoContent();
     }
 
+    [Authorize(Policy = BillingPolicies.SubscriptionsManage)]
     [HttpPost("orgs/{orgId:guid}/products/{product}/usage/reconcile")]
     public async Task<IActionResult> Reconcile(Guid orgId, string product, [FromQuery] bool fix = false, CancellationToken ct = default) =>
         Ok(new { fix, drift = await _usage.ReconcileAsync(orgId, product.ToLowerInvariant(), fix, Actor, ct) });
 
+    [Authorize(Policy = BillingPolicies.OrganizationsRead)]
     [HttpGet("orgs/{orgId:guid}/events")]
     public async Task<IActionResult> Events(Guid orgId, [FromQuery] string? product, [FromQuery] int take = 100, CancellationToken ct = default) =>
         Ok(await _orgs.ListBillingEventsAsync(orgId, product, Math.Clamp(take, 1, 500), ct));
 
     // ------------------------------------------------------------------ AI pricing
+    [Authorize(Policy = BillingPolicies.AiUsageRead)]
     [HttpGet("ai/model-pricing")]
     public async Task<IActionResult> ModelPricing(CancellationToken ct) => Ok(await _catalog.ListModelPricingAsync(ct));
 
     /// <summary>Adds a pricing version (closes the previous one at EffectiveFrom). Prices must come from the provider's official price list.</summary>
+    [Authorize(Policy = BillingPolicies.AiPricingManage)]
     [HttpPost("ai/model-pricing")]
     public async Task<IActionResult> AddModelPricing([FromBody] ModelPricingRequest body, CancellationToken ct)
     {
@@ -248,6 +264,7 @@ public class AdminBillingController : ControllerBase
     }
 
     // ------------------------------------------------------------------ Stripe events & maintenance
+    [Authorize(Policy = BillingPolicies.StripeEventsRead)]
     [HttpGet("webhooks/events")]
     public async Task<IActionResult> WebhookEvents([FromQuery] string? status, [FromQuery] string? type, [FromQuery] int take = 100, CancellationToken ct = default)
     {
@@ -258,6 +275,7 @@ public class AdminBillingController : ControllerBase
         }));
     }
 
+    [Authorize(Policy = BillingPolicies.StripeEventsReplay)]
     [HttpPost("webhooks/events/{stripeEventId}/replay")]
     public async Task<IActionResult> Replay(string stripeEventId, [FromQuery] bool force = true, CancellationToken ct = default)
     {
@@ -266,6 +284,7 @@ public class AdminBillingController : ControllerBase
         return Ok(outcome);
     }
 
+    [Authorize(Policy = BillingPolicies.SettingsManage)]
     [HttpPost("maintenance/run")]
     public async Task<IActionResult> RunMaintenance(CancellationToken ct)
     {

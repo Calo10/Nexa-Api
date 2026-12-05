@@ -29,6 +29,7 @@ public class BillingOptions
     public StripeBillingOptions Stripe { get; set; } = new();
     public AiBillingOptions Ai { get; set; } = new();
     public MaintenanceOptions Maintenance { get; set; } = new();
+    public ConsoleOptions Console { get; set; } = new();
 }
 
 public class StripeBillingOptions
@@ -57,6 +58,46 @@ public class AiBillingOptions
     public bool RequireModelPricing { get; set; } = true;
     /// <summary>Provider token totals include cached input tokens (OpenAI/Azure OpenAI semantics).</summary>
     public bool InputTokensIncludeCached { get; set; } = true;
+    /// <summary>Known provider deployments (inventory, not secrets) so the console can flag deployments without pricing.</summary>
+    public List<AiDeploymentInfo> Deployments { get; set; } = new();
+}
+
+public class AiDeploymentInfo
+{
+    public string Provider { get; set; } = "azure-openai";
+    public string Deployment { get; set; } = "";
+    public string Model { get; set; } = "";
+    public string? ModelVersion { get; set; }
+    public string? Region { get; set; }
+    public string? DeploymentType { get; set; }
+    public string? Notes { get; set; }
+
+    /// <summary>Inventory verified in the Azure NEXA subscription (resource nexa-open-ai, Central US). Override with Billing:Ai:Deployments.</summary>
+    public static IEnumerable<AiDeploymentInfo> KnownDefaults() => new[]
+    {
+        new AiDeploymentInfo { Deployment = "whatsapp-bot", Model = "gpt-4o-mini", ModelVersion = "2024-07-18", Region = "centralus", DeploymentType = "GlobalStandard",
+            Notes = "NextHire agents / WhatsApp; LeadSphere prospecting (prod)" },
+        new AiDeploymentInfo { Deployment = "doc-analyzer", Model = "gpt-4.1-mini", ModelVersion = "2025-04-14", Region = "centralus", DeploymentType = "GlobalStandard",
+            Notes = "Document analysis" },
+        new AiDeploymentInfo { Deployment = "leadsphere-discovery", Model = "gpt-5-mini", ModelVersion = "2025-08-07", Region = "centralus", DeploymentType = "GlobalStandard",
+            Notes = "LeadSphere prospecting (dev). Reasoning model: pricing must be added before metering is enforced." },
+    };
+}
+
+/// <summary>Administration console behaviour.</summary>
+public class ConsoleOptions
+{
+    /// <summary>Usage ratio (used + reserved) / limit from which an organization is "approaching" a limit.</summary>
+    public decimal UsageWarningRatio { get; set; } = 0.8m;
+    /// <summary>Max subscriptions evaluated for limit warnings per request (bounded work).</summary>
+    public int UsageWarningScanLimit { get; set; } = 100;
+    /// <summary>
+    /// Set to true only after an operator has observed real Stripe-delivered webhooks on the configured endpoint
+    /// (see docs/billing/stripe-setup-checklist.md). The console never infers it.
+    /// </summary>
+    public bool WebhookDeliveryVerified { get; set; }
+    /// <summary>API version configured on the Stripe webhook endpoint (informational; Stripe does not expose it to the receiver).</summary>
+    public string? WebhookEndpointApiVersion { get; set; }
 }
 
 public class MaintenanceOptions

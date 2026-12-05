@@ -80,9 +80,19 @@ public class BillingMaintenanceWorker : BackgroundService
             }
         }
 
+        var mrrSnapshotRows = 0;
+        try
+        {
+            mrrSnapshotRows = await sp.GetRequiredService<NexaApi.Billing.Admin.BillingConsoleService>().SnapshotMrrIfDueAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Daily MRR snapshot failed");
+        }
+
         if (released + expiredGrants + manual + retried > 0)
             _logger.LogInformation("Billing maintenance: {Released} reservations released, {Expired} credit grants expired, {Manual} manual changes, {Retried} webhooks retried",
                 released, expiredGrants, manual, retried);
-        return new { released, expiredGrants, manual, retried };
+        return new { released, expiredGrants, manual, retried, mrrSnapshotRows };
     }
 }

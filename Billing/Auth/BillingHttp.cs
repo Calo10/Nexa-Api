@@ -80,6 +80,30 @@ public class BillingExceptionFilter : IExceptionFilter
         new(new { error = new { code, message, details }, correlationId }) { StatusCode = status };
 }
 
+/// <summary>Who performed an administrative action, for billing_events / audit_log.</summary>
+public static class BillingActor
+{
+    /// <summary>
+    /// Platform admin → "admin:{email}" (from the validated token; the X-Nexa-Actor header is ignored so a human cannot impersonate another).
+    /// Service client → "service:{client}" or "service:{client}/{X-Nexa-Actor}" (the console operator relayed by a trusted service).
+    /// </summary>
+    public static string Of(HttpContext ctx)
+    {
+        var user = ctx.User;
+        var adminIdentity = user.Identities.FirstOrDefault(i => i.IsAuthenticated && i.AuthenticationType == PlatformAdminAuth.Scheme);
+        if (adminIdentity is not null)
+        {
+            var email = adminIdentity.FindFirst("email")?.Value ?? adminIdentity.FindFirst("sub")?.Value ?? "unknown";
+            return $"admin:{Clean(email)}";
+        }
+        var client = user.FindFirst(ServiceAuth.ClientClaim)?.Value ?? "unknown";
+        var human = Clean(ctx.Request.Headers["X-Nexa-Actor"].ToString());
+        return string.IsNullOrWhiteSpace(human) ? $"service:{client}" : $"service:{client}/{human}";
+    }
+
+    private static string Clean(string value) => new(value.Where(ch => !char.IsControl(ch)).Take(150).ToArray());
+}
+
 /// <summary>Org-scoped caller from the Nexa JWT.</summary>
 public sealed record OrgCaller(Guid UserId, Guid OrgId, string Role, string? Email)
 {

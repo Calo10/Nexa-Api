@@ -1,5 +1,8 @@
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
+using NexaApi.Billing.Admin;
 using Microsoft.AspNetCore.RateLimiting;
 using NexaApi.Billing.Auth;
 using NexaApi.Billing.Data;
@@ -20,7 +23,10 @@ public static class BillingModule
     public static IServiceCollection AddNexaBilling(this IServiceCollection services, IConfiguration configuration)
     {
         services.Configure<BillingOptions>(configuration.GetSection(BillingOptions.SectionName));
+        // Known Azure OpenAI deployments (inventory, not secrets) when configuration does not list them.
+        services.PostConfigure<BillingOptions>(o => { if (o.Ai.Deployments.Count == 0) o.Ai.Deployments.AddRange(AiDeploymentInfo.KnownDefaults()); });
         services.Configure<ServiceAuthOptions>(configuration.GetSection(ServiceAuthOptions.SectionName));
+        services.Configure<PlatformAdminAuthOptions>(configuration.GetSection(PlatformAdminAuthOptions.SectionName));
         services.AddMemoryCache();
         services.AddSingleton(TimeProvider.System);
 
@@ -39,16 +45,29 @@ public static class BillingModule
         services.AddScoped<StripeWebhookProcessor>();
         services.AddScoped<CatalogSyncService>();
         services.AddScoped<BillingExceptionFilter>();
+        services.AddScoped<BillingConsoleQueries>();
+        services.AddScoped<BillingConsoleService>();
+        services.AddSingleton<IPlatformAdminDirectory, PlatformAdminDirectory>();
+        services.AddScoped<IAuthorizationHandler, BillingPermissionHandler>();
         services.AddSingleton<BillingMaintenanceWorker>();
         services.AddHostedService(sp => sp.GetRequiredService<BillingMaintenanceWorker>());
 
-        services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, ServiceKeyAuthenticationHandler>(ServiceAuth.Scheme, null);
+        var adminAuth = configuration.GetSection(PlatformAdminAuthOptions.SectionName).Get<PlatformAdminAuthOptions>() ?? new PlatformAdminAuthOptions();
+        services.AddAuthentication()
+            .AddScheme<AuthenticationSchemeOptions, ServiceKeyAuthenticationHandler>(ServiceAuth.Scheme, null)
+            .AddJwtBearer(PlatformAdminAuth.Scheme, o => PlatformAdminAuth.Configure(o, adminAuth));
         services.AddAuthorization(options =>
         {
             options.AddPolicy(ServiceAuth.InternalPolicy, p => p.AddAuthenticationSchemes(ServiceAuth.Scheme).RequireAuthenticatedUser()
                 .RequireClaim(ServiceAuth.ScopeClaim, ServiceAuth.InternalScope));
             options.AddPolicy(ServiceAuth.AdminPolicy, p => p.AddAuthenticationSchemes(ServiceAuth.Scheme).RequireAuthenticatedUser()
                 .RequireClaim(ServiceAuth.ScopeClaim, ServiceAuth.AdminScope));
+            // Administration console: billing.admin service clients or platform admins (never organization JWTs).
+            options.AddPolicy(BillingPermissions.ConsolePolicy, p => p.AddAuthenticationSchemes(ServiceAuth.Scheme, PlatformAdminAuth.Scheme)
+                .RequireAuthenticatedUser().AddRequirements(new BillingPermissionRequirement(null)));
+            foreach (var permission in BillingPermissions.All)
+                options.AddPolicy(BillingPermissions.Policy(permission), p => p.AddAuthenticationSchemes(ServiceAuth.Scheme, PlatformAdminAuth.Scheme)
+                    .RequireAuthenticatedUser().AddRequirements(new BillingPermissionRequirement(permission)));
         });
 
         services.AddRateLimiter(options =>
@@ -63,7 +82,7 @@ public static class BillingModule
             options.AddPolicy(WebhookRateLimit, ctx => Window($"ip:{ctx.Connection.RemoteIpAddress}", 1200));
             options.AddPolicy(OrgRateLimit, ctx => Window($"org:{ctx.User.FindFirst("org_id")?.Value ?? ctx.Connection.RemoteIpAddress?.ToString()}", 300));
             options.AddPolicy(InternalRateLimit, ctx => Window($"svc:{ctx.User.FindFirst(ServiceAuth.ClientClaim)?.Value ?? ctx.Connection.RemoteIpAddress?.ToString()}", 6000));
-            options.AddPolicy(AdminRateLimit, ctx => Window($"adm:{ctx.User.FindFirst(ServiceAuth.ClientClaim)?.Value ?? ctx.Connection.RemoteIpAddress?.ToString()}", 600));
+            options.AddPolicy(AdminRateLimit, ctx => Window($"adm:{ctx.User.FindFirst(ServiceAuth.ClientClaim)?.Value ?? ctx.User.FindFirst("sub")?.Value ?? ctx.Connection.RemoteIpAddress?.ToString()}", 600));
         });
         return services;
     }

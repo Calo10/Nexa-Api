@@ -138,6 +138,13 @@ public class StripeWebhookProcessor
             case "charge.refunded":
             {
                 var charge = await RefetchAsync((Charge)e.Data.Object, o => _stripe.GetChargeAsync(o.Id, ct));
+                var refundCustomer = charge.CustomerId is null ? null : await _orgs.GetCustomerByStripeIdAsync(charge.CustomerId, ct);
+                if (refundCustomer is not null)
+                    await _orgs.AddStripeBillingEventOnceAsync(refundCustomer.OrgId, charge.Metadata?.GetValueOrDefault("nexa_product"), "charge.refunded", new
+                    {
+                        chargeId = charge.Id, amountRefundedMinor = charge.AmountRefunded, amountMinor = charge.Amount, currency = charge.Currency?.ToUpperInvariant(),
+                        invoiceId = (string?)null,
+                    }, e.Id, ct);
                 if (charge.PaymentIntentId is null) return new WebhookOutcome("ignored", "charge without payment intent", null);
                 var n = await _credits.RevokeForRefundAsync(charge.PaymentIntentId, charge.AmountRefunded, charge.Amount, $"{charge.Id}:{charge.AmountRefunded}", ct);
                 return new WebhookOutcome(n > 0 ? "processed" : "ignored", n > 0 ? null : "no credit grants for this payment", null);
@@ -262,6 +269,13 @@ public class StripeWebhookProcessor
             PeriodEnd = new DateTimeOffset(DateTime.SpecifyKind(invoice.PeriodEnd, DateTimeKind.Utc)),
             StripeCreatedAt = new DateTimeOffset(DateTime.SpecifyKind(invoice.Created, DateTimeKind.Utc)),
         }, ct);
+
+        if (eventType is "invoice.paid" or "invoice.payment_failed")
+            await _orgs.AddStripeBillingEventOnceAsync(customer.OrgId, product, eventType, new
+            {
+                invoiceId = invoice.Id, number = invoice.Number, amountDueMinor = invoice.AmountDue, amountPaidMinor = invoice.AmountPaid,
+                currency = invoice.Currency?.ToUpperInvariant(), attemptCount = invoice.AttemptCount, billingReason = invoice.BillingReason,
+            }, eventId, ct);
 
         if (eventType == "invoice.payment_failed")
         {

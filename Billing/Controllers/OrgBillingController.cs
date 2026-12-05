@@ -167,14 +167,14 @@ public class OrgBillingController : ControllerBase
         var caller = BillingManager;
         if (string.IsNullOrWhiteSpace(idempotencyKey) || idempotencyKey.Length > 100)
             throw BillingException.BadRequest("An Idempotency-Key header (max 100 chars) is required.", "idempotency_key_required");
-        return Ok(await _account.ChangePlanAsync(caller.OrgId, caller.UserId, product.ToLowerInvariant(), body.PlanKey, body.Interval, idempotencyKey, ct));
+        return Ok(await _account.ChangePlanAsync(caller.OrgId, $"user:{caller.UserId}", product.ToLowerInvariant(), body.PlanKey, body.Interval, idempotencyKey, ct));
     }
 
     [HttpDelete("products/{product}/subscription/pending-change")]
     public async Task<IActionResult> CancelPendingChange(string product, CancellationToken ct)
     {
         var caller = BillingManager;
-        return Ok(await _account.CancelPendingChangeAsync(caller.OrgId, caller.UserId, product.ToLowerInvariant(), ct));
+        return Ok(await _account.CancelPendingChangeAsync(caller.OrgId, $"user:{caller.UserId}", product.ToLowerInvariant(), ct));
     }
 
     /// <summary>Sets the quantity of a published recurring add-on (0 removes it). Requires an Idempotency-Key.</summary>
@@ -193,13 +193,13 @@ public class OrgBillingController : ControllerBase
     public async Task<IActionResult> Cancel(string product, CancellationToken ct)
     {
         var caller = BillingManager;
-        return Ok(await _account.CancelAsync(caller.OrgId, caller.UserId, product.ToLowerInvariant(), ct));
+        return Ok(await _account.CancelAsync(caller.OrgId, $"user:{caller.UserId}", product.ToLowerInvariant(), ct));
     }
 
     [HttpPost("products/{product}/subscription/reactivate")]
     public async Task<IActionResult> Reactivate(string product, CancellationToken ct)
     {
         var caller = BillingManager;
-        return Ok(await _account.ReactivateAsync(caller.OrgId, caller.UserId, product.ToLowerInvariant(), ct));
+        return Ok(await _account.ReactivateAsync(caller.OrgId, $"user:{caller.UserId}", product.ToLowerInvariant(), ct));
     }
 }

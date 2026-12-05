@@ -65,7 +65,17 @@ public class EntitlementService
         return resolved;
     }
 
-    public async Task<BillingContext> LoadContextAsync(Guid orgId, string productCode, CancellationToken ct)
+    public async Task<BillingContext> LoadContextAsync(Guid orgId, string productCode, CancellationToken ct) =>
+        (await BuildAsync(orgId, productCode, ct)).Context;
+
+    /// <summary>Per-feature explanation (base plan, add-ons, override, access, rollout) computed by the same resolver — for the admin console.</summary>
+    public async Task<(BillingContext Context, IReadOnlyList<EntitlementExplanation> Explanations)> ExplainAsync(Guid orgId, string productCode, CancellationToken ct)
+    {
+        var (context, inputs) = await BuildAsync(orgId, productCode, ct);
+        return (context, EntitlementResolver.Explain(inputs, context.Entitlements));
+    }
+
+    private async Task<(BillingContext Context, EntitlementInputs Inputs)> BuildAsync(Guid orgId, string productCode, CancellationToken ct)
     {
         productCode = productCode.ToLowerInvariant();
         var now = _clock.GetUtcNow();
@@ -109,7 +119,7 @@ public class EntitlementService
             orgId, productCode, subscription?.Status, subscription?.PlanKey, subscription?.PlanName, subscription?.BillingInterval, access, period,
             features.Select(ToDefinition).ToList(), planValues, addons, overrides, consumption, capacity);
         var entitlements = EntitlementResolver.Resolve(inputs, now);
-        return new BillingContext(org, productCode, subscription, access, period, features, entitlements);
+        return (new BillingContext(org, productCode, subscription, access, period, features, entitlements), inputs);
     }
 
     public async Task<EntitlementDecision> CheckAsync(Guid orgId, string productCode, string featureKey, long requested, long? currentQuantity, CancellationToken ct)
