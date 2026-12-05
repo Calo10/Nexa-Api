@@ -63,6 +63,15 @@ public class BillingConsoleQueries
             JOIN plan_prices pp ON pp.id = ps.plan_price_id
             WHERE (@Product IS NULL OR ps.product_key = @Product) AND (@Status IS NULL OR ps.status = @Status)
               AND (@Interval IS NULL OR pp.billing_interval = @Interval)
+              AND NOT EXISTS (SELECT 1 FROM custom_agreements ca WHERE ca.plan_id = ps.plan_id AND ca.org_id = ps.org_id)
+            UNION ALL
+            SELECT ps.org_id, ps.product_key, p.[key], ps.status, ca.billing_interval, ca.currency, li.unit_amount_minor, li.quantity, CAST(0 AS BIT)
+            FROM custom_agreements ca
+            JOIN product_subscriptions ps ON ps.plan_id = ca.plan_id AND ps.org_id = ca.org_id
+            JOIN plans p ON p.id = ps.plan_id
+            CROSS APPLY (" + AgreementCurrentItems + @") li
+            WHERE (@Product IS NULL OR ps.product_key = @Product) AND (@Status IS NULL OR ps.status = @Status)
+              AND (@Interval IS NULL OR ca.billing_interval = @Interval)
             UNION ALL
             SELECT sa.org_id, sa.product_key, p.[key], ps.status, ap.billing_interval, ap.currency, ap.unit_amount_minor, sa.quantity, CAST(1 AS BIT)
             FROM subscription_addons sa
@@ -280,12 +289,34 @@ public class BillingConsoleQueries
     }
 
     // ================================================================== organizations directory
+    /// <summary>
+    /// Current standard line items of a negotiated agreement (alias ca): for each item key, the latest version that is in effect — the initial
+    /// version or one whose price change is not canceled and has reached its (cycle-aligned) application date. Quantity 0 = removed.
+    /// Temporary discounts are not subtracted: MRR reports the contracted standard recurring amount (see docs/billing/admin-console.md).
+    /// </summary>
+    private const string AgreementCurrentItems = @"
+        SELECT i.unit_amount_minor, i.quantity FROM (
+            SELECT ci.unit_amount_minor, ci.quantity, ROW_NUMBER() OVER (PARTITION BY ci.item_key ORDER BY ci.version DESC) AS rn
+            FROM custom_agreement_items ci
+            LEFT JOIN custom_agreement_price_changes ch ON ch.id = ci.price_change_id
+            WHERE ci.agreement_id = ca.id
+              AND (ci.price_change_id IS NULL OR (ch.status <> 'canceled' AND COALESCE(ch.applies_at, ch.effective_at) <= SYSUTCDATETIME()))) i
+        WHERE i.rn = 1 AND i.quantity > 0";
+
     private const string OrgMrrCte = @"
         WITH lines AS (
             SELECT ps.org_id, CASE pp.billing_interval WHEN 'month' THEN CAST(pp.unit_amount_minor AS DECIMAL(19,2))
                                                      WHEN 'year' THEN pp.unit_amount_minor / 12.0 ELSE 0 END AS monthly
             FROM product_subscriptions ps JOIN plan_prices pp ON pp.id = ps.plan_price_id
             WHERE ps.status IN ('active','past_due') AND pp.currency = 'USD'
+              AND NOT EXISTS (SELECT 1 FROM custom_agreements ca WHERE ca.plan_id = ps.plan_id AND ca.org_id = ps.org_id)
+            UNION ALL
+            SELECT ps.org_id, CASE ca.billing_interval WHEN 'month' THEN CAST(li.unit_amount_minor AS DECIMAL(19,2)) * li.quantity
+                                                     WHEN 'year' THEN li.unit_amount_minor * li.quantity / 12.0 ELSE 0 END
+            FROM custom_agreements ca
+            JOIN product_subscriptions ps ON ps.plan_id = ca.plan_id AND ps.org_id = ca.org_id
+            CROSS APPLY (" + AgreementCurrentItems + @") li
+            WHERE ps.status IN ('active','past_due') AND ca.currency = 'USD'
             UNION ALL
             SELECT sa.org_id, CASE ap.billing_interval WHEN 'month' THEN CAST(ap.unit_amount_minor AS DECIMAL(19,2)) * sa.quantity
                                                      WHEN 'year' THEN ap.unit_amount_minor * sa.quantity / 12.0 ELSE 0 END
@@ -378,7 +409,7 @@ public class BillingConsoleQueries
 
     // ================================================================== subscriptions directory
     private const string SubscriptionSelect = @"
-        SELECT ps.id, ps.org_id AS orgId, o.name AS orgName, ps.product_key AS productKey, p.[key] AS planKey, p.name AS planName, p.is_custom AS isCustom,
+        SELECT ps.id, ps.org_id AS orgId, o.name AS orgName, ps.product_key AS productKey, ps.plan_id AS planId, p.[key] AS planKey, p.name AS planName, p.is_custom AS isCustom,
                ps.status, ps.billing_interval AS interval, ps.billing_mode AS billingMode, pp.unit_amount_minor AS amountMinor, pp.currency, pp.version AS priceVersion,
                ps.created_at AS createdAt, ps.current_period_start AS currentPeriodStart, ps.current_period_end AS currentPeriodEnd,
                ps.cancel_at_period_end AS cancelAtPeriodEnd, ps.canceled_at AS canceledAt, ps.ended_at AS endedAt, ps.trial_end AS trialEnd,

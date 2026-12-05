@@ -6,6 +6,11 @@ namespace NexaApi.Billing.Stripe;
 
 public sealed record StripeSessionResult(string Id, string Url);
 
+public sealed record StripeLine(string PriceId, long Quantity);
+
+/// <summary>One subscription-schedule phase. The first phase starts at the schedule's current phase start; EndsAt null = open last phase.</summary>
+public sealed record StripePhaseSpec(DateTimeOffset? EndsAt, IReadOnlyList<StripeLine> Items, IReadOnlyList<string> CouponIds);
+
 public sealed record StripeChangePreview(long AmountDueMinor, string Currency, DateTimeOffset? NextPaymentAttempt, IReadOnlyList<(string Description, long AmountMinor)> Lines);
 
 /// <summary>Thin, mockable wrapper over the Stripe API (one place to audit every outbound call).</summary>
@@ -38,6 +43,19 @@ public interface IStripeGateway
     Task<Price> CreatePriceAsync(string productId, long unitAmountMinor, string currency, string? interval, string lookupKey, IDictionary<string, string> metadata,
         string idempotencyKey, CancellationToken ct);
     Event ConstructEvent(string payload, string signatureHeader);
+
+    // ---- negotiated agreements
+    /// <summary>Returns the coupon with this deterministic id, creating it when missing (retries never create a second coupon).</summary>
+    Task<Coupon> EnsureCouponAsync(string couponId, string name, long? amountOffMinor, decimal? percentOff, string currency, string duration, int? durationInMonths,
+        IDictionary<string, string> metadata, CancellationToken ct);
+    Task<StripeSessionResult> CreateAgreementCheckoutAsync(string customerId, IReadOnlyList<StripeLine> items, IReadOnlyList<string> couponIds,
+        IDictionary<string, string> metadata, string successUrl, string cancelUrl, string idempotencyKey, CancellationToken ct);
+    Task<Subscription> CreateAgreementSubscriptionAsync(string customerId, IReadOnlyList<StripeLine> items, IReadOnlyList<string> couponIds, int daysUntilDue,
+        IDictionary<string, string> metadata, string idempotencyKey, CancellationToken ct);
+    /// <summary>Creates (from the subscription) or updates the subscription schedule so its phases are exactly <paramref name="phases"/>;
+    /// end_behavior release keeps the last phase's terms afterwards.</summary>
+    Task<string> UpsertAgreementScheduleAsync(Subscription subscription, IReadOnlyList<StripePhaseSpec> phases, string interval,
+        IDictionary<string, string> metadata, string idempotencyKey, CancellationToken ct);
 }
 
 public class StripeGateway : IStripeGateway
@@ -261,6 +279,110 @@ public class StripeGateway : IStripeGateway
             LookupKey = lookupKey,
             Metadata = new Dictionary<string, string>(metadata),
         }, Idem(idempotencyKey), ct);
+
+    // ------------------------------------------------------------------ negotiated agreements
+    public async Task<Coupon> EnsureCouponAsync(string couponId, string name, long? amountOffMinor, decimal? percentOff, string currency, string duration,
+        int? durationInMonths, IDictionary<string, string> metadata, CancellationToken ct)
+    {
+        var coupons = new CouponService(Client);
+        try
+        {
+            return await coupons.GetAsync(couponId, null, null, ct);
+        }
+        catch (StripeException ex) when (ex.StripeError?.Code == "resource_missing")
+        {
+        }
+        try
+        {
+            return await coupons.CreateAsync(new CouponCreateOptions
+            {
+                Id = couponId,
+                Name = name.Length > 40 ? name[..40] : name,
+                AmountOff = amountOffMinor,
+                PercentOff = percentOff,
+                Currency = amountOffMinor is null ? null : currency.ToLowerInvariant(),
+                Duration = duration,
+                DurationInMonths = duration == "repeating" ? durationInMonths : null,
+                Metadata = new Dictionary<string, string>(metadata),
+            }, Idem($"nexa-coupon-{couponId}"), ct);
+        }
+        catch (StripeException ex) when (ex.StripeError?.Code == "resource_already_exists")
+        {
+            return await coupons.GetAsync(couponId, null, null, ct);
+        }
+    }
+
+    public async Task<StripeSessionResult> CreateAgreementCheckoutAsync(string customerId, IReadOnlyList<StripeLine> items, IReadOnlyList<string> couponIds,
+        IDictionary<string, string> metadata, string successUrl, string cancelUrl, string idempotencyKey, CancellationToken ct)
+    {
+        var options = new SessionCreateOptions
+        {
+            Mode = "subscription",
+            Customer = customerId,
+            ClientReferenceId = metadata.TryGetValue("nexa_checkout_id", out var cid) ? cid : null,
+            LineItems = items.Select(i => new SessionLineItemOptions { Price = i.PriceId, Quantity = i.Quantity }).ToList(),
+            Discounts = couponIds.Count == 0 ? null : couponIds.Select(c => new SessionDiscountOptions { Coupon = c }).ToList(),
+            SuccessUrl = successUrl,
+            CancelUrl = cancelUrl,
+            Metadata = new Dictionary<string, string>(metadata),
+            SubscriptionData = new SessionSubscriptionDataOptions { Metadata = new Dictionary<string, string>(metadata) },
+            // Promotion codes and negotiated discounts are mutually exclusive in Checkout; customers never enter codes here.
+            AllowPromotionCodes = couponIds.Count == 0 ? false : null,
+            // A negotiated agreement is billed in its contract currency: no local-currency conversion for this session (account setting untouched).
+            AdaptivePricing = new SessionAdaptivePricingOptions { Enabled = false },
+        };
+        var session = await new SessionService(Client).CreateAsync(options, Idem(idempotencyKey), ct);
+        return new StripeSessionResult(session.Id, session.Url);
+    }
+
+    public Task<Subscription> CreateAgreementSubscriptionAsync(string customerId, IReadOnlyList<StripeLine> items, IReadOnlyList<string> couponIds, int daysUntilDue,
+        IDictionary<string, string> metadata, string idempotencyKey, CancellationToken ct) =>
+        new SubscriptionService(Client).CreateAsync(new SubscriptionCreateOptions
+        {
+            Customer = customerId,
+            Items = items.Select(i => new SubscriptionItemOptions { Price = i.PriceId, Quantity = i.Quantity }).ToList(),
+            Discounts = couponIds.Count == 0 ? null : couponIds.Select(c => new SubscriptionDiscountOptions { Coupon = c }).ToList(),
+            CollectionMethod = "send_invoice",
+            DaysUntilDue = daysUntilDue,
+            Metadata = new Dictionary<string, string>(metadata),
+            Expand = new List<string> { "items.data.price" },
+        }, Idem(idempotencyKey), ct);
+
+    public async Task<string> UpsertAgreementScheduleAsync(Subscription subscription, IReadOnlyList<StripePhaseSpec> phases, string interval,
+        IDictionary<string, string> metadata, string idempotencyKey, CancellationToken ct)
+    {
+        if (phases.Count == 0) throw new ArgumentException("At least one phase is required.", nameof(phases));
+        var schedules = new SubscriptionScheduleService(Client);
+        var schedule = subscription.ScheduleId is null
+            ? await schedules.CreateAsync(new SubscriptionScheduleCreateOptions { FromSubscription = subscription.Id }, Idem(idempotencyKey), ct)
+            : await schedules.GetAsync(subscription.ScheduleId, null, null, ct);
+        // The first phase must keep the start of the schedule's current phase; later phases follow the agreement timeline.
+        var currentStart = (schedule.CurrentPhase?.StartDate ?? schedule.Phases.First().StartDate);
+        var options = new List<SubscriptionSchedulePhaseOptions>();
+        for (var i = 0; i < phases.Count; i++)
+        {
+            var p = phases[i];
+            var phase = new SubscriptionSchedulePhaseOptions
+            {
+                Items = p.Items.Select(x => new SubscriptionSchedulePhaseItemOptions { Price = x.PriceId, Quantity = x.Quantity }).ToList(),
+                // An empty list clears the discounts of the phase (nothing is inherited from the previous phase).
+                Discounts = p.CouponIds.Select(c => new SubscriptionSchedulePhaseDiscountOptions { Coupon = c }).ToList(),
+                ProrationBehavior = "none",
+            };
+            if (i == 0) phase.StartDate = currentStart;
+            if (p.EndsAt is { } end) phase.EndDate = end.UtcDateTime;
+            else phase.Duration = new SubscriptionSchedulePhaseDurationOptions { Interval = interval, IntervalCount = 1 };
+            options.Add(phase);
+        }
+        await schedules.UpdateAsync(schedule.Id, new SubscriptionScheduleUpdateOptions
+        {
+            EndBehavior = "release",
+            ProrationBehavior = "none",
+            Phases = options,
+            Metadata = new Dictionary<string, string>(metadata),
+        }, null, ct); // a full replacement of the phases: repeating it is harmless, so no idempotency key (a cached response could hide a later change)
+        return schedule.Id;
+    }
 
     public Event ConstructEvent(string payload, string signatureHeader)
     {

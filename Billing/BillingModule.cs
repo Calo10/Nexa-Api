@@ -47,6 +47,8 @@ public static class BillingModule
         services.AddScoped<BillingExceptionFilter>();
         services.AddScoped<BillingConsoleQueries>();
         services.AddScoped<BillingConsoleService>();
+        services.AddScoped<NexaApi.Billing.Agreements.AgreementRepository>();
+        services.AddScoped<NexaApi.Billing.Agreements.AgreementService>();
         services.AddSingleton<IPlatformAdminDirectory, PlatformAdminDirectory>();
         services.AddScoped<IAuthorizationHandler, BillingPermissionHandler>();
         services.AddSingleton<BillingMaintenanceWorker>();

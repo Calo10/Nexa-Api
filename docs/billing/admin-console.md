@@ -125,7 +125,7 @@ signing key is not configured, it shows an explicit "unavailable" state.
 
 ## 4. Financial rules (implemented in `Billing/Admin/RevenueMath` and the console queries)
 
-* **MRR** = active recurring plan prices + active recurring add-ons.
+* **MRR** = active recurring plan prices + active recurring add-ons. For negotiated agreements the current standard line items replace the plan price, and temporary discounts are not subtracted (see [negotiated-agreements.md](negotiated-agreements.md#mrr)).
   * Annual prices are divided by 12.
   * Subscriptions with no price are excluded and counted separately (`unpricedSubscriptions`).
   * Other currencies are listed, never converted.

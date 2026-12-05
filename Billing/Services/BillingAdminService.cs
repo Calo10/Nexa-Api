@@ -211,11 +211,11 @@ public partial class BillingAdminService
     }
 
     /// <summary>
-    /// Private commercial agreement for one organization: a private plan (is_custom, custom_org_id) with its own entitlements and price.
-    /// billing_mode manual → active immediately, invoiced outside Stripe. billing_mode stripe → a Stripe subscription with
-    /// collection_method=send_invoice is created (Stripe test/live guard applies) and becomes active through webhooks.
+    /// Creates the private plan of a custom agreement (is_custom, custom_org_id): entitlements from the base plan plus the negotiated values,
+    /// and its first price version (<paramref name="req"/>.AmountMinor). Audited as billing.custom_plan_created. Nothing is sent to Stripe.
     /// </summary>
-    public async Task<object> CreateCustomSubscriptionAsync(Guid orgId, CustomSubscriptionRequest req, string actor, CancellationToken ct)
+    public async Task<(OrganizationRow Org, string Product, string PlanKey, Guid PlanId, PlanPriceRow Price)> CreateCustomPlanAsync(Guid orgId,
+        CustomSubscriptionRequest req, string actor, CancellationToken ct, string? planKey = null)
     {
         if (string.IsNullOrWhiteSpace(req.Reason)) throw BillingException.BadRequest("A reason is required.");
         if (req.BillingMode is not ("manual" or "stripe" or "checkout")) throw BillingException.BadRequest("billingMode must be manual, stripe or checkout.");
@@ -239,13 +239,25 @@ public partial class BillingAdminService
         }
         foreach (var kv in await ValidateEntitlementsAsync(product, req.Entitlements ?? new(), ct)) values[kv.Key] = kv.Value;
 
-        var key = $"custom_{product}_{orgId.ToString("N")[..8]}_{_clock.GetUtcNow():yyyyMMddHHmmss}";
+        var key = planKey ?? $"custom_{product}_{orgId.ToString("N")[..8]}_{_clock.GetUtcNow():yyyyMMddHHmmss}";
         var planId = await _catalog.CreatePlanAsync(product, key, req.Name, $"Custom agreement for {org.Name}", false, true, orgId, tierRank, 0,
             req.Interval == BillingInterval.Year ? req.AmountMinor / 12 : req.AmountMinor, ct);
         await _catalog.ReplacePlanEntitlementsAsync(planId, values, ct);
         var price = await _catalog.CreatePlanPriceVersionAsync(planId, key, req.Interval, req.Currency.ToUpperInvariant(), req.AmountMinor, false, null, ct);
         await _orgs.AddAuditAsync(orgId, "billing.custom_plan_created", "plan", planId, actor,
             new { product, key, req.Name, req.BasePlanKey, entitlements = values, req.AmountMinor, req.Interval, req.Currency, req.BillingMode, req.Reason }, ct);
+
+        return (org, product, key, planId, price);
+    }
+
+    /// <summary>
+    /// Private commercial agreement for one organization: a private plan (is_custom, custom_org_id) with its own entitlements and price.
+    /// billing_mode manual → active immediately, invoiced outside Stripe. billing_mode stripe → a Stripe subscription with
+    /// collection_method=send_invoice is created (Stripe test/live guard applies) and becomes active through webhooks.
+    /// </summary>
+    public async Task<object> CreateCustomSubscriptionAsync(Guid orgId, CustomSubscriptionRequest req, string actor, CancellationToken ct)
+    {
+        var (org, product, key, planId, price) = await CreateCustomPlanAsync(orgId, req, actor, ct);
 
         if (req.BillingMode == "manual")
         {

@@ -145,6 +145,7 @@ public class AdminAuthorizationTests
     [Theory]
     [InlineData(typeof(AdminConsoleController))]
     [InlineData(typeof(AdminBillingController))]
+    [InlineData(typeof(AgreementsController))]
     public void Every_admin_action_requires_a_specific_permission(Type controller)
     {
         var classPolicy = controller.GetCustomAttributes<AuthorizeAttribute>().Select(a => a.Policy).ToList();
@@ -162,10 +163,12 @@ public class AdminAuthorizationTests
         }
     }
 
-    [Fact]
-    public void Mutating_routes_require_manage_or_replay_permissions()
+    [Theory]
+    [InlineData(typeof(AdminConsoleController))]
+    [InlineData(typeof(AgreementsController))]
+    public void Mutating_routes_require_manage_or_replay_permissions(Type controller)
     {
-        var actions = typeof(AdminConsoleController).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+        var actions = controller.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Where(m => m.GetCustomAttributes<HttpMethodAttribute>().Any(h => h.HttpMethods.Any(v => v is "PUT" or "PATCH" or "DELETE")
                                                                                 || (h.HttpMethods.Contains("POST") && h.Template?.Contains("preview") != true
                                                                                     && h.Template?.Contains("cost-estimate") != true)));

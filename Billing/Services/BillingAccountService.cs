@@ -334,7 +334,7 @@ public class BillingAccountService
         return org;
     }
 
-    private async Task<BillingCustomerRow> EnsureCustomerAsync(Guid orgId, string orgName, string? email, CancellationToken ct) =>
+    public async Task<BillingCustomerRow> EnsureCustomerAsync(Guid orgId, string orgName, string? email, CancellationToken ct) =>
         await _orgs.GetOrCreateCustomerAsync(orgId, async () =>
         {
             var (id, live) = await _stripe.CreateCustomerAsync(orgId, orgName, email, ct);

@@ -24,9 +24,13 @@ public class StripeWebhookProcessor
     private readonly BillingOptions _options;
     private readonly ILogger<StripeWebhookProcessor> _logger;
 
+    private readonly NexaApi.Billing.Agreements.AgreementService _agreements;
+
     public StripeWebhookProcessor(IStripeGateway stripe, WebhookEventStore store, StripeSubscriptionSync sync, OrgBillingRepository orgs,
-        BillingCatalogRepository catalog, CreditService credits, IOptions<BillingOptions> options, ILogger<StripeWebhookProcessor> logger)
+        BillingCatalogRepository catalog, CreditService credits, IOptions<BillingOptions> options, ILogger<StripeWebhookProcessor> logger,
+        NexaApi.Billing.Agreements.AgreementService agreements)
     {
+        _agreements = agreements;
         _stripe = stripe;
         _store = store;
         _sync = sync;
@@ -174,6 +178,8 @@ public class StripeWebhookProcessor
         // Always apply the CURRENT state from Stripe (handles out-of-order and duplicated deliveries).
         var sub = await _stripe.GetSubscriptionAsync(subscriptionId, ct);
         var result = await _sync.ApplyAsync(sub, created, eventId, ct);
+        // Negotiated agreements: activation (discount windows, audit) and the subscription schedule for dated terms. Idempotent.
+        if (sub.Metadata?.ContainsKey("nexa_agreement_id") == true) await _agreements.OnStripeSubscriptionAsync(sub, "stripe", ct);
         return new WebhookOutcome(result.Applied ? "processed" : "ignored", result.Outcome, result.OrgId);
     }
 

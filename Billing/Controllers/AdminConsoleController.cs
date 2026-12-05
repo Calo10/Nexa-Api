@@ -41,9 +41,12 @@ public class AdminConsoleController : ControllerBase
     private readonly BillingCatalogRepository _catalog;
     private readonly OrgBillingRepository _orgs;
 
+    private readonly NexaApi.Billing.Agreements.AgreementService _agreements;
+
     public AdminConsoleController(BillingConsoleService console, BillingConsoleQueries queries, BillingAccountService account, BillingCatalogRepository catalog,
-        OrgBillingRepository orgs)
+        OrgBillingRepository orgs, NexaApi.Billing.Agreements.AgreementService agreements)
     {
+        _agreements = agreements;
         _console = console;
         _queries = queries;
         _account = account;
@@ -154,9 +157,11 @@ public class AdminConsoleController : ControllerBase
         var sub = await _queries.SubscriptionAsync(id, ct) ?? throw BillingException.NotFound("Subscription not found.");
         Guid orgId = sub.orgId;
         string product = sub.productKey;
+        Guid? planId = sub.planId;
         return Ok(new
         {
             subscription = sub,
+            agreement = planId is null ? null : await _agreements.ForPlanAsync(planId.Value, ct),
             addons = await _queries.OrganizationAddonsAsync(orgId, product, ct),
             usage = await _console.OrganizationUsageAsync(orgId, product, ct),
             invoices = await _queries.InvoicesAsync(null, product, orgId, null, null, null, "date", "desc", PageRequest.Of(1, 20), ct),
