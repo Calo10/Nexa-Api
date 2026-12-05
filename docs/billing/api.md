@@ -42,7 +42,7 @@ Base: `v1/internal/billing/orgs/{orgId}/products/{product}`.
 
 | Method | Route | |
 |---|---|---|
-| GET | `/entitlements[?fresh=true]` | All effective entitlements incl. internal ones and source |
+| GET | `/entitlements[?fresh=true]` | All effective entitlements incl. internal ones and source; each feature carries `customerVisible` so products can filter what they show customers |
 | GET | `/entitlements/{feature}/check?quantity=1&current=N` | Advisory decision `{allowed, reason, limit, current, remaining}` |
 | POST | `/usage/reservations` | `{featureKey, quantity, ttlSeconds?}` + `Idempotency-Key` → reservation or `402 limit_exceeded / insufficient_balance / access_restricted / no_access` |
 | POST | `/usage/reservations/{id}/commit` | `{actualQuantity}` (idempotent) |
