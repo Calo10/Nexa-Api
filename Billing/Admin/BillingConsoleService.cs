@@ -48,11 +48,12 @@ public class BillingConsoleService
     private readonly IConfiguration _configuration;
     private readonly TimeProvider _clock;
     private readonly ILogger<BillingConsoleService> _logger;
+    private readonly NexaApi.Billing.Agreements.AgreementService _agreements;
 
     public BillingConsoleService(BillingConsoleQueries queries, BillingCatalogRepository catalog, OrgBillingRepository orgs, BillingAdminService admin,
         BillingAccountService account, EntitlementService entitlements, AiUsageService ai, CreditService credits, IStripeGateway stripe,
         IPlatformAdminDirectory directory, IDbConnectionFactory db, IOptions<BillingOptions> options, IConfiguration configuration, TimeProvider clock,
-        ILogger<BillingConsoleService> logger)
+        ILogger<BillingConsoleService> logger, NexaApi.Billing.Agreements.AgreementService agreements)
     {
         _queries = queries;
         _catalog = catalog;
@@ -69,6 +70,7 @@ public class BillingConsoleService
         _configuration = configuration;
         _clock = clock;
         _logger = logger;
+        _agreements = agreements;
     }
 
     public DateTimeOffset Now => _clock.GetUtcNow();
@@ -91,6 +93,10 @@ public class BillingConsoleService
         var mrr = RevenueMath.Summarize(lines);
         var data = await _queries.DashboardAsync(product, status, interval, range, ct);
         var approaching = await ApproachingLimitsAsync(product, ct);
+        // Standard contracted MRR stays as is; temporary agreement discounts are reported next to it (never subtracted from MRR).
+        var counted = lines.Where(l => RevenueMath.Counts(l) && string.Equals(l.Currency, mrr.Currency, StringComparison.OrdinalIgnoreCase))
+            .Select(l => (l.OrgId, l.ProductKey)).ToHashSet();
+        var promo = await _agreements.PromotionRevenueAsync(counted, mrr.Currency, ct);
         return new
         {
             range = new { range.From, range.To },
@@ -101,6 +107,11 @@ public class BillingConsoleService
                 byPlan = mrr.ByPlan.Select(b => new { key = b.Key, mrrMinor = b.MrrMinor, b.PlanMrrMinor, b.AddonMrrMinor, b.Subscriptions }),
                 mrr.OtherCurrencies,
                 unpricedSubscriptions = await _queries.UnpricedLiveSubscriptionsAsync(product, ct),
+                // Recurring revenue after the temporary discounts active in the cycle being billed (agreements only).
+                temporaryDiscountMinor = promo.TemporaryDiscountMonthlyMinor,
+                discountedMrrMinor = mrr.MrrMinor - promo.TemporaryDiscountMonthlyMinor,
+                activePromotions = promo.ActivePromotions,
+                discountByProduct = promo.DiscountByProduct.Select(kv => new { key = kv.Key, discountMinor = kv.Value }),
             },
             data,
             approachingLimits = approaching,

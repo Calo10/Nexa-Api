@@ -336,6 +336,13 @@ public class AgreementRepository
     }
 
     /// <summary>Lightweight list for the console (current standard recurring total from the initial items and applied changes).</summary>
+    public async Task<List<Guid>> ListActiveIdsAsync(CancellationToken ct)
+    {
+        using var c = _db.CreateConnection();
+        return (await c.QueryAsync<Guid>(new CommandDefinition(
+            "SELECT id FROM custom_agreements WHERE status = 'active' AND activated_at IS NOT NULL", cancellationToken: ct))).ToList();
+    }
+
     public async Task<List<dynamic>> ListAsync(Guid? orgId, string? product, CancellationToken ct)
     {
         using var c = _db.CreateConnection();

@@ -272,6 +272,25 @@ public static class AgreementMath
             return cycle >= w.FirstCycle && (w.LastCycle is null || cycle <= w.LastCycle);
         }).ToList();
 
+    /// <summary>
+    /// Billing time of an agreement: the synced Stripe period start when it is ahead of the wall clock (Stripe test clocks, clock skew),
+    /// otherwise now. Stripe is the source of truth for the cycle being billed.
+    /// </summary>
+    public static DateTimeOffset BillingNow(DateTimeOffset now, DateTimeOffset? syncedPeriodStart) =>
+        syncedPeriodStart is { } ps && ps > now ? ps : now;
+
+    /// <summary>
+    /// Standard amount and temporary discount of the cycle being billed at <paramref name="at"/>, normalized to one month
+    /// (annual / 12, rounded half away from zero). Used for "discounted recurring revenue"; MRR itself keeps the standard amount.
+    /// </summary>
+    public static (long StandardMonthlyMinor, long DiscountMonthlyMinor) CurrentMonthly(AgreementTerms terms, DateTimeOffset anchor, DateTimeOffset at)
+    {
+        var cycle = CycleContaining(anchor, terms.Interval, at);
+        var (subtotal, _, total) = PriceCycle(ItemsAt(terms, anchor, cycle), DiscountsAt(terms, anchor, cycle));
+        long Monthly(long v) => terms.Interval == "year" ? (long)Math.Round(v / 12m, MidpointRounding.AwayFromZero) : v;
+        return (Monthly(subtotal), Monthly(subtotal) - Monthly(total));
+    }
+
     public static (long Subtotal, List<ProjectionDiscount> Discounts, long Total) PriceCycle(IReadOnlyList<AgreementItemTerm> items,
         IReadOnlyList<AgreementDiscountTerm> discounts)
     {

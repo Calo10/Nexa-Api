@@ -21,6 +21,28 @@ public class AgreementTermsTests
         new[] { Discount("intro", DiscountType.Fixed, 50_000, null, DiscountDuration.Repeating, 4) }, changes);
 
     [Fact]
+    public void Discounted_recurring_revenue_follows_the_billed_cycle_and_keeps_the_standard_amount()
+    {
+        var t = Promotion();
+        // Cycles 1-4: standard 2,000, temporary discount 500 (MRR keeps 2,000; discounted recurring revenue = 1,500).
+        Assert.Equal((200_000L, 50_000L), AgreementMath.CurrentMonthly(t, Anchor, Anchor));
+        Assert.Equal((200_000L, 50_000L), AgreementMath.CurrentMonthly(t, Anchor, Anchor.AddMonths(4).AddSeconds(-1)));
+        // Cycle 5 onwards: promotion over.
+        Assert.Equal((200_000L, 0L), AgreementMath.CurrentMonthly(t, Anchor, Anchor.AddMonths(4)));
+        // Annual terms are normalized to one month.
+        var annual = t with { Interval = "year", Discounts = new[] { Discount("y", DiscountType.Percent, null, 10m, DiscountDuration.Once) } };
+        Assert.Equal((16_667L, 1_667L), AgreementMath.CurrentMonthly(annual, Anchor, Anchor.AddDays(10)));
+    }
+
+    [Fact]
+    public void Billing_time_uses_the_synced_Stripe_period_when_it_is_ahead_of_the_clock()
+    {
+        Assert.Equal(Now, AgreementMath.BillingNow(Now, null));
+        Assert.Equal(Now, AgreementMath.BillingNow(Now, Now.AddDays(-20)));          // normal: period started in the past
+        Assert.Equal(Now.AddMonths(5), AgreementMath.BillingNow(Now, Now.AddMonths(5))); // Stripe test clock advanced
+    }
+
+    [Fact]
     public void Four_cycle_fixed_promotion_then_standard_total()
     {
         var p = AgreementMath.Project(Promotion(), Anchor);

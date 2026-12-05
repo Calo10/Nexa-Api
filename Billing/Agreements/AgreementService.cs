@@ -18,6 +18,9 @@ public sealed record AgreementDiscountInput(string Key, string Type, long? Amoun
 public sealed record AgreementPriceChangeInput(string Key, DateTimeOffset EffectiveAt, List<AgreementItemInput> Items);
 
 /// <summary>An upcoming automatic change of what the customer pays (discount start / end, scheduled price change).</summary>
+public sealed record PromotionRevenue(long AgreementStandardMonthlyMinor, long TemporaryDiscountMonthlyMinor, int ActivePromotions,
+    IReadOnlyDictionary<string, long> DiscountByProduct);
+
 public sealed record AgreementTransition(DateTimeOffset At, string Kind, string Key, long TotalAfterMinor);
 
 public sealed record AgreementRequest(
@@ -595,6 +598,33 @@ public class AgreementService
         await SyncScheduleAsync((await _repo.LoadAsync(id, ct))!, null, actor, ct);
     }
 
+    // ================================================================== revenue
+    /// <summary>
+    /// Temporary agreement discounts in the cycle currently billed, monthly-normalized, for the subscriptions counted in MRR
+    /// (<paramref name="counted"/> = (org, product) pairs, already filtered like the dashboard). The agreed terms are only read.
+    /// </summary>
+    public async Task<PromotionRevenue> PromotionRevenueAsync(IReadOnlySet<(Guid OrgId, string ProductKey)> counted, string currency, CancellationToken ct)
+    {
+        long standard = 0, discount = 0;
+        var promotions = 0;
+        var byProduct = new Dictionary<string, long>();
+        foreach (var id in await _repo.ListActiveIdsAsync(ct))
+        {
+            var b = await _repo.LoadAsync(id, ct);
+            if (b?.Agreement is not { ActivatedAt: { } anchor } a || !counted.Contains((a.OrgId, a.ProductKey))
+                || !string.Equals(a.Currency, currency, StringComparison.OrdinalIgnoreCase)) continue;
+            var sub = await _orgs.GetSubscriptionAsync(a.OrgId, a.ProductKey, ct);
+            if (sub is null || sub.PlanId != a.PlanId) continue;
+            var (std, disc) = AgreementMath.CurrentMonthly(b.Terms(), anchor, AgreementMath.BillingNow(Now, sub.CurrentPeriodStart));
+            standard += std;
+            if (disc <= 0) continue;
+            discount += disc;
+            promotions++;
+            byProduct[a.ProductKey] = byProduct.GetValueOrDefault(a.ProductKey) + disc;
+        }
+        return new PromotionRevenue(standard, discount, promotions, byProduct);
+    }
+
     // ================================================================== read model
     public async Task<object> DetailAsync(Guid id, CancellationToken ct)
     {
@@ -602,9 +632,7 @@ public class AgreementService
         var a = b.Agreement;
         var sub = await _orgs.GetSubscriptionAsync(a.OrgId, a.ProductKey, ct);
         if (sub is not null && sub.PlanId != a.PlanId) sub = null;
-        // Billing time: the synced Stripe period wins when it is ahead of the wall clock (Stripe test clocks, clock skew).
-        // Stripe is the source of truth for which cycle is being billed.
-        var now = sub?.CurrentPeriodStart is { } ps && ps > Now ? ps : Now;
+        var now = AgreementMath.BillingNow(Now, sub?.CurrentPeriodStart);
         var terms = b.Terms();
         var anchor = a.ActivatedAt ?? now;
         var projection = AgreementMath.Project(terms, anchor);
@@ -651,8 +679,14 @@ public class AgreementService
             ? projection.DiscountWindows.Where(w => w.LastCycle is not null).Select(w => Math.Max(0, w.LastCycle!.Value - Math.Max(cycle, w.FirstCycle) + 1)).DefaultIfEmpty(0).Max()
             : (int?)null;
 
+        // Commercial entitlements are granted explicitly by the agreement (private plan values); line items never grant access by themselves.
+        var negotiated = (string.IsNullOrEmpty(a.EntitlementsJson) ? new Dictionary<string, string>()
+                : JsonSerializer.Deserialize<Dictionary<string, string>>(a.EntitlementsJson) ?? new())
+            .Keys.Select(k => FeatureKeys.Full(a.ProductKey, k)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var planValues = a.PlanId is null ? new Dictionary<string, string>() : await _catalog.GetPlanValuesAsync(a.PlanId.Value, ct);
         return new
         {
+            entitlements = planValues.OrderBy(kv => kv.Key).Select(kv => new { featureKey = kv.Key, valueJson = kv.Value, negotiated = negotiated.Contains(kv.Key) }),
             agreement = new
             {
                 a.Id, a.OrgId, orgName = org?.Name, a.ProductKey, a.Name, a.BillingMode, interval = a.BillingInterval, a.Currency, a.Status, a.ActivatedAt,

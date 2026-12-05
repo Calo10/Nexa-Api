@@ -14,6 +14,19 @@ The feature works for any Nexa product and organization; nothing is specific to 
 
 The agreement also creates a **private plan** (`is_custom`, `custom_org_id`). It carries the negotiated entitlements, and its plan price is the base line item. Subscription sync, entitlements and access therefore work exactly as for any plan.
 
+## Commercial entitlements are explicit (line items never grant access)
+
+* Line items are **financial only**. They create Stripe prices and invoices but never grant features or capacity, not even a `seats` item or an item linked to a catalog add-on.
+* Access and capacity come only from the agreement's **entitlements** (wizard step *Entitlements*, `entitlements` in the create request). They are stored on the agreement's private plan (`plan_features`) and resolved by the normal entitlement service.
+  * The base plan values are copied first; the negotiated values override them.
+  * Every key is validated against the product's feature catalog and value type; an unknown key returns an error and nothing is persisted.
+* **Example:** a base license plus one paid additional user is billed as 2 line items. The administrator sets the licensed-user capacity feature to `{"limit": 2}` in the same wizard.
+  * The wizard step with the line items says that items are financial only and links to the Entitlements step.
+  * The review step lists the negotiated values, and warns when extra items are billed but no entitlement is configured.
+  * The agreement detail shows the commercial entitlements, marking each as negotiated or inherited from the base plan.
+* Enforcement inside LeadSphere and NextHire is out of scope; the products read the resolved entitlements when they adopt central billing.
+* **Catalog gap:** in NexaCoreDB-dev, LeadSphere has no capacity feature yet (its catalog only has `leadsphere.enabled`). Its licensed-user feature (for example `leadsphere.users.max`, `capacity`, unit `seats`) must be defined by the product owner before LeadSphere agreements can set a user capacity. The E2E proves the flow with an isolated, marked test feature that it removes afterwards. NextHire already has capacity features such as `nexthire.users.recruiter.max`.
+
 ## Commercial rules (`Billing/Agreements/AgreementTerms.cs`, pure and unit-tested)
 
 * **Billing cycles** start at the activation anchor (Stripe `billing_cycle_anchor`) and repeat every month or year, using calendar arithmetic from the anchor.
@@ -105,10 +118,21 @@ Validation errors return `400 invalid_agreement_terms`, with `details` listing o
 
 The legacy single-price endpoints (`/custom-agreements`, `/organizations/{orgId}/custom-agreements[/checkout-link]`) are unchanged.
 
-## MRR
+## MRR, discounted recurring revenue and collected revenue
 
 * For a subscription whose private plan belongs to an agreement, MRR counts the agreement's **current standard line items** instead of the single plan price. "Current" means the latest version of each item whose price change is not canceled and has reached its application date.
-* **Temporary discounts are not subtracted.** MRR reports the contracted standard recurring amount. The promotional amount is visible in the agreement detail and on the invoices, which are recorded as paid amounts.
+* **Temporary discounts are not subtracted.** MRR reports the contracted standard recurring amount.
+
+The dashboard (`GET /dashboard`, Overview page) reports three separate figures, and none of them changes the agreed terms:
+
+| Figure | Field | Definition |
+|---|---|---|
+| Standard contracted MRR | `mrr.mrrMinor` | Standard recurring prices of subscriptions in an MRR status (annual ÷ 12), including the agreements' current standard line items. |
+| Discounted recurring revenue | `mrr.discountedMrrMinor` = `mrrMinor − mrr.temporaryDiscountMinor` | Removes the temporary agreement discounts active in the cycle Stripe is billing (monthly-normalized). Also returned: `activePromotions` and `discountByProduct`. |
+| Collected revenue | `data.money.invoicesPaidMinor` (+ one-time purchases) | Paid invoices in the selected period: money actually received. |
+
+* The cycle being billed is the later of the clock and the synced Stripe period start (`AgreementMath.BillingNow`), so test clocks and clock skew are handled.
+* The same dashboard filters (product, status, interval) apply to all three figures.
 
 ## Console (Nexa-Web)
 
@@ -128,12 +152,21 @@ The E2E script (local tooling, not committed) uses isolated, marked test records
 * Paid through the Stripe-hosted Checkout with the 4242 test card.
 * Expected invoices: 4 × promotional total, then the standard total from cycle 5. All are paid automatically with the saved card; the coupon is removed by Stripe.
 
+**Entitlements and revenue checks (same run)**
+* Scenario A grants a test capacity feature `{"limit": 2}`, and the effective entitlements resolve to 2.
+* Scenario C is a manual agreement with 3 paid additional users and no entitlements; it grants no capacity.
+* An unknown entitlement key is rejected and nothing is persisted.
+* Dashboard deltas during the promotion: standard MRR +2,000, discount +500, discounted +1,500. After the promotion the discount is 0, and collected revenue equals the paid invoices.
+
 **Scenario B**
 * Invoiced agreement with a dated 10% discount for 2 cycles and a price change added through the API (plus another change added and canceled).
 * Expected: a schedule with 3 phases, invoices that follow it, and the schedule released after its last phase.
 
 ## Known limitations
 
-* Recurring add-on items are priced line items. Linking one to a catalog add-on (`addonCode`) is informational: it does not grant that add-on's entitlement extension. Negotiated entitlements are set on the private plan.
+* Discounted recurring revenue covers agreement discounts only. Promotion codes redeemed in self-serve Checkout are not modelled in NexaCoreDB; they appear only in collected revenue.
+* The discounted figure is computed per request from the stored terms (one load per active agreement). This is fine at the current volume; snapshot it if the number of agreements grows large.
+
+* Recurring add-on items are priced line items. Linking one to a catalog add-on (`addonCode`) is informational: it does not grant that add-on's entitlement extension. Negotiated entitlements are set explicitly on the private plan (see above).
 * One currency and one interval per agreement, because Stripe requires a single interval per subscription.
 * Discount status shown in Nexa is derived from the stored terms and the anchor; Stripe remains the source of truth for invoiced amounts.
