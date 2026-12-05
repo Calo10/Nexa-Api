@@ -1,0 +1,240 @@
+using Microsoft.Extensions.Options;
+using Stripe;
+using Stripe.Checkout;
+
+namespace NexaApi.Billing.Stripe;
+
+public sealed record StripeSessionResult(string Id, string Url);
+
+public sealed record StripeChangePreview(long AmountDueMinor, string Currency, DateTimeOffset? NextPaymentAttempt, IReadOnlyList<(string Description, long AmountMinor)> Lines);
+
+/// <summary>Thin, mockable wrapper over the Stripe API (one place to audit every outbound call).</summary>
+public interface IStripeGateway
+{
+    bool IsConfigured { get; }
+    bool IsLiveKey { get; }
+    Task<(string Id, bool Livemode)> CreateCustomerAsync(Guid orgId, string name, string? email, CancellationToken ct);
+    Task<StripeSessionResult> CreateSubscriptionCheckoutAsync(string customerId, string priceId, int trialDays, IDictionary<string, string> metadata,
+        string successUrl, string cancelUrl, string idempotencyKey, CancellationToken ct);
+    Task<StripeSessionResult> CreatePaymentCheckoutAsync(string customerId, string priceId, int quantity, IDictionary<string, string> metadata,
+        string successUrl, string cancelUrl, string idempotencyKey, CancellationToken ct);
+    Task<string> CreatePortalSessionAsync(string customerId, string returnUrl, string? configurationId, CancellationToken ct);
+    Task<Subscription> GetSubscriptionAsync(string subscriptionId, CancellationToken ct);
+    Task<Invoice> GetInvoiceAsync(string invoiceId, CancellationToken ct);
+    Task<Subscription> ChangeSubscriptionPriceAsync(string subscriptionId, string itemId, string newPriceId, string prorationBehavior, string idempotencyKey, CancellationToken ct);
+    Task<StripeChangePreview> PreviewChangeAsync(string customerId, string subscriptionId, string itemId, string newPriceId, string prorationBehavior, CancellationToken ct);
+    Task<string> ScheduleChangeAtPeriodEndAsync(Subscription subscription, string currentPriceId, string newPriceId, string newInterval, CancellationToken ct);
+    Task ReleaseScheduleAsync(string scheduleId, CancellationToken ct);
+    Task<Subscription> SetCancelAtPeriodEndAsync(string subscriptionId, bool cancel, CancellationToken ct);
+    Task<Subscription> CreateInvoicedSubscriptionAsync(string customerId, string priceId, int daysUntilDue, IDictionary<string, string> metadata, string idempotencyKey, CancellationToken ct);
+    Task<Price?> FindPriceByLookupKeyAsync(string lookupKey, CancellationToken ct);
+    Task<Product> CreateProductAsync(string name, string? description, IDictionary<string, string> metadata, string idempotencyKey, CancellationToken ct);
+    Task<Price> CreatePriceAsync(string productId, long unitAmountMinor, string currency, string? interval, string lookupKey, IDictionary<string, string> metadata,
+        string idempotencyKey, CancellationToken ct);
+    Event ConstructEvent(string payload, string signatureHeader);
+}
+
+public class StripeGateway : IStripeGateway
+{
+    private readonly StripeBillingOptions _options;
+    private readonly string? _secretKey;
+    private readonly string? _webhookSecret;
+    private readonly Lazy<IStripeClient> _client;
+
+    public StripeGateway(IOptions<BillingOptions> options, IConfiguration configuration)
+    {
+        _options = options.Value.Stripe;
+        _secretKey = string.IsNullOrWhiteSpace(_options.SecretKey) ? configuration["Stripe:SecretKey"] : _options.SecretKey;
+        _webhookSecret = string.IsNullOrWhiteSpace(_options.WebhookSecret) ? configuration["Stripe:WebhookSecret"] : _options.WebhookSecret;
+        _client = new Lazy<IStripeClient>(() =>
+        {
+            if (string.IsNullOrWhiteSpace(_secretKey)) throw new BillingException(503, "stripe_not_configured", "Stripe is not configured.");
+            if (IsLiveKey && !_options.AllowLiveMode)
+                throw new BillingException(503, "stripe_live_mode_blocked", "A live Stripe key is configured but Billing:Stripe:AllowLiveMode is false.");
+            return new StripeClient(_secretKey);
+        });
+    }
+
+    public bool IsConfigured => !string.IsNullOrWhiteSpace(_secretKey);
+    public bool IsLiveKey => _secretKey?.StartsWith("sk_live_", StringComparison.Ordinal) == true || _secretKey?.StartsWith("rk_live_", StringComparison.Ordinal) == true;
+
+    private IStripeClient Client => _client.Value;
+    private static RequestOptions Idem(string key) => new() { IdempotencyKey = key };
+
+    public async Task<(string Id, bool Livemode)> CreateCustomerAsync(Guid orgId, string name, string? email, CancellationToken ct)
+    {
+        var customer = await new CustomerService(Client).CreateAsync(new CustomerCreateOptions
+        {
+            Name = name,
+            Email = email,
+            Metadata = new Dictionary<string, string> { ["nexa_org_id"] = orgId.ToString() },
+        }, Idem($"nexa-customer-{orgId}"), ct);
+        return (customer.Id, customer.Livemode);
+    }
+
+    public async Task<StripeSessionResult> CreateSubscriptionCheckoutAsync(string customerId, string priceId, int trialDays, IDictionary<string, string> metadata,
+        string successUrl, string cancelUrl, string idempotencyKey, CancellationToken ct)
+    {
+        var options = new SessionCreateOptions
+        {
+            Mode = "subscription",
+            Customer = customerId,
+            ClientReferenceId = metadata.TryGetValue("nexa_checkout_id", out var cid) ? cid : null,
+            LineItems = new List<SessionLineItemOptions> { new() { Price = priceId, Quantity = 1 } },
+            SuccessUrl = successUrl,
+            CancelUrl = cancelUrl,
+            Metadata = new Dictionary<string, string>(metadata),
+            SubscriptionData = new SessionSubscriptionDataOptions
+            {
+                Metadata = new Dictionary<string, string>(metadata),
+                TrialPeriodDays = trialDays > 0 ? trialDays : null,
+            },
+            AllowPromotionCodes = false,
+        };
+        var session = await new SessionService(Client).CreateAsync(options, Idem(idempotencyKey), ct);
+        return new StripeSessionResult(session.Id, session.Url);
+    }
+
+    public async Task<StripeSessionResult> CreatePaymentCheckoutAsync(string customerId, string priceId, int quantity, IDictionary<string, string> metadata,
+        string successUrl, string cancelUrl, string idempotencyKey, CancellationToken ct)
+    {
+        var options = new SessionCreateOptions
+        {
+            Mode = "payment",
+            Customer = customerId,
+            ClientReferenceId = metadata.TryGetValue("nexa_checkout_id", out var cid) ? cid : null,
+            LineItems = new List<SessionLineItemOptions> { new() { Price = priceId, Quantity = quantity } },
+            SuccessUrl = successUrl,
+            CancelUrl = cancelUrl,
+            Metadata = new Dictionary<string, string>(metadata),
+            PaymentIntentData = new SessionPaymentIntentDataOptions { Metadata = new Dictionary<string, string>(metadata) },
+            InvoiceCreation = new SessionInvoiceCreationOptions { Enabled = true },
+        };
+        var session = await new SessionService(Client).CreateAsync(options, Idem(idempotencyKey), ct);
+        return new StripeSessionResult(session.Id, session.Url);
+    }
+
+    public async Task<string> CreatePortalSessionAsync(string customerId, string returnUrl, string? configurationId, CancellationToken ct)
+    {
+        var session = await new global::Stripe.BillingPortal.SessionService(Client).CreateAsync(new global::Stripe.BillingPortal.SessionCreateOptions
+        {
+            Customer = customerId,
+            ReturnUrl = returnUrl,
+            Configuration = string.IsNullOrWhiteSpace(configurationId) ? null : configurationId,
+        }, null, ct);
+        return session.Url;
+    }
+
+    public Task<Subscription> GetSubscriptionAsync(string subscriptionId, CancellationToken ct) =>
+        new SubscriptionService(Client).GetAsync(subscriptionId, new SubscriptionGetOptions { Expand = new List<string> { "items.data.price" } }, null, ct);
+
+    public Task<Invoice> GetInvoiceAsync(string invoiceId, CancellationToken ct) => new InvoiceService(Client).GetAsync(invoiceId, null, null, ct);
+
+    public Task<Subscription> ChangeSubscriptionPriceAsync(string subscriptionId, string itemId, string newPriceId, string prorationBehavior, string idempotencyKey,
+        CancellationToken ct) =>
+        new SubscriptionService(Client).UpdateAsync(subscriptionId, new SubscriptionUpdateOptions
+        {
+            Items = new List<SubscriptionItemOptions> { new() { Id = itemId, Price = newPriceId } },
+            ProrationBehavior = prorationBehavior,
+            // The upgrade only takes effect once the proration invoice is paid; otherwise Stripe keeps the old price.
+            PaymentBehavior = "pending_if_incomplete",
+        }, Idem(idempotencyKey), ct);
+
+    public async Task<StripeChangePreview> PreviewChangeAsync(string customerId, string subscriptionId, string itemId, string newPriceId, string prorationBehavior,
+        CancellationToken ct)
+    {
+        var invoice = await new InvoiceService(Client).CreatePreviewAsync(new InvoiceCreatePreviewOptions
+        {
+            Customer = customerId,
+            Subscription = subscriptionId,
+            SubscriptionDetails = new InvoiceSubscriptionDetailsOptions
+            {
+                Items = new List<InvoiceSubscriptionDetailsItemOptions> { new() { Id = itemId, Price = newPriceId } },
+                ProrationBehavior = prorationBehavior == "none" ? "none" : "always_invoice",
+            },
+        }, null, ct);
+        var lines = invoice.Lines?.Data?.Select(l => (l.Description ?? "", l.Amount)).ToList() ?? new();
+        return new StripeChangePreview(invoice.AmountDue, invoice.Currency, invoice.NextPaymentAttempt, lines);
+    }
+
+    public async Task<string> ScheduleChangeAtPeriodEndAsync(Subscription subscription, string currentPriceId, string newPriceId, string newInterval, CancellationToken ct)
+    {
+        var schedules = new SubscriptionScheduleService(Client);
+        var scheduleId = subscription.ScheduleId;
+        SubscriptionSchedule schedule = scheduleId is null
+            ? await schedules.CreateAsync(new SubscriptionScheduleCreateOptions { FromSubscription = subscription.Id }, Idem($"nexa-schedule-{subscription.Id}-{newPriceId}"), ct)
+            : await schedules.GetAsync(scheduleId, null, null, ct);
+        var current = schedule.Phases.First();
+        await schedules.UpdateAsync(schedule.Id, new SubscriptionScheduleUpdateOptions
+        {
+            EndBehavior = "release",
+            ProrationBehavior = "none",
+            Phases = new List<SubscriptionSchedulePhaseOptions>
+            {
+                new()
+                {
+                    StartDate = current.StartDate,
+                    EndDate = current.EndDate,
+                    Items = new List<SubscriptionSchedulePhaseItemOptions> { new() { Price = currentPriceId, Quantity = 1 } },
+                },
+                new()
+                {
+                    Items = new List<SubscriptionSchedulePhaseItemOptions> { new() { Price = newPriceId, Quantity = 1 } },
+                    // One billing cycle of the new price; with end_behavior=release the subscription then continues on it.
+                    Duration = new SubscriptionSchedulePhaseDurationOptions { Interval = newInterval, IntervalCount = 1 },
+                },
+            },
+            Metadata = new Dictionary<string, string> { ["nexa_pending_price"] = newPriceId },
+        }, null, ct);
+        return schedule.Id;
+    }
+
+    public async Task ReleaseScheduleAsync(string scheduleId, CancellationToken ct) =>
+        await new SubscriptionScheduleService(Client).ReleaseAsync(scheduleId, new SubscriptionScheduleReleaseOptions { PreserveCancelDate = true }, null, ct);
+
+    public Task<Subscription> SetCancelAtPeriodEndAsync(string subscriptionId, bool cancel, CancellationToken ct) =>
+        new SubscriptionService(Client).UpdateAsync(subscriptionId, new SubscriptionUpdateOptions { CancelAtPeriodEnd = cancel }, null, ct);
+
+    public Task<Subscription> CreateInvoicedSubscriptionAsync(string customerId, string priceId, int daysUntilDue, IDictionary<string, string> metadata,
+        string idempotencyKey, CancellationToken ct) =>
+        new SubscriptionService(Client).CreateAsync(new SubscriptionCreateOptions
+        {
+            Customer = customerId,
+            Items = new List<SubscriptionItemOptions> { new() { Price = priceId, Quantity = 1 } },
+            CollectionMethod = "send_invoice",
+            DaysUntilDue = daysUntilDue,
+            Metadata = new Dictionary<string, string>(metadata),
+        }, Idem(idempotencyKey), ct);
+
+    public async Task<Price?> FindPriceByLookupKeyAsync(string lookupKey, CancellationToken ct)
+    {
+        var list = await new PriceService(Client).ListAsync(new PriceListOptions { LookupKeys = new List<string> { lookupKey }, Limit = 1 }, null, ct);
+        return list.Data.FirstOrDefault();
+    }
+
+    public Task<Product> CreateProductAsync(string name, string? description, IDictionary<string, string> metadata, string idempotencyKey, CancellationToken ct) =>
+        new ProductService(Client).CreateAsync(new ProductCreateOptions
+        {
+            Name = name,
+            Description = string.IsNullOrWhiteSpace(description) ? null : description,
+            Metadata = new Dictionary<string, string>(metadata),
+        }, Idem(idempotencyKey), ct);
+
+    public Task<Price> CreatePriceAsync(string productId, long unitAmountMinor, string currency, string? interval, string lookupKey, IDictionary<string, string> metadata,
+        string idempotencyKey, CancellationToken ct) =>
+        new PriceService(Client).CreateAsync(new PriceCreateOptions
+        {
+            Product = productId,
+            UnitAmount = unitAmountMinor,
+            Currency = currency.ToLowerInvariant(),
+            Recurring = interval is null ? null : new PriceRecurringOptions { Interval = interval },
+            LookupKey = lookupKey,
+            Metadata = new Dictionary<string, string>(metadata),
+        }, Idem(idempotencyKey), ct);
+
+    public Event ConstructEvent(string payload, string signatureHeader)
+    {
+        if (string.IsNullOrWhiteSpace(_webhookSecret)) throw new BillingException(503, "stripe_webhook_not_configured", "Stripe webhook secret is not configured.");
+        return EventUtility.ConstructEvent(payload, signatureHeader, _webhookSecret, throwOnApiVersionMismatch: false);
+    }
+}

@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using NexaApi.Data;
+using NexaApi.Billing;
 using NexaApi.Services;
 using System.Text;
 
@@ -65,6 +66,9 @@ builder.Services.AddScoped<IMembersService, MembersService>();
 builder.Services.AddScoped<IInvitesService, InvitesService>();
 builder.Services.AddScoped<IBillingService, BillingService>();
 builder.Services.AddScoped<IFeaturesService, FeaturesService>();
+
+// Centralized billing & subscriptions module (Billing/): catalog, entitlements, metering, Stripe.
+builder.Services.AddNexaBilling(builder.Configuration);
 
 // Configure JWT Authentication
 var jwtSettings = builder.Configuration.GetSection("JwtSettings");
@@ -200,6 +204,8 @@ builder.Services.AddCors(options =>
 
 var app = builder.Build();
 
+app.UseNexaBillingCorrelation();
+
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
 {
@@ -222,6 +228,7 @@ app.UseRouting();
 
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseNexaBillingRateLimits();
 
 app.MapControllers();
 

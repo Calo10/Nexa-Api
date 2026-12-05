@@ -1,0 +1,262 @@
+using Microsoft.Extensions.Options;
+using NexaApi.Billing.Data;
+using NexaApi.Billing.Domain;
+using NexaApi.Billing.Stripe;
+
+namespace NexaApi.Billing.Services;
+
+public sealed record CheckoutResult(Guid CheckoutId, string StripeSessionId, string Url);
+
+public sealed record ChangePreview(string Kind, string EffectiveAt, DateTimeOffset? EffectiveDate, string FromPlan, string? FromInterval, string ToPlan,
+    string ToInterval, long? AmountDueNowMinor, string? Currency, IReadOnlyList<object>? Lines);
+
+/// <summary>Customer-facing billing operations for an organization (checkout, portal, plan changes, cancellation).</summary>
+public class BillingAccountService
+{
+    private readonly BillingCatalogRepository _catalog;
+    private readonly OrgBillingRepository _orgs;
+    private readonly EntitlementService _entitlements;
+    private readonly IStripeGateway _stripe;
+    private readonly StripeSubscriptionSync _sync;
+    private readonly BillingOptions _options;
+    private readonly TimeProvider _clock;
+    private readonly ILogger<BillingAccountService> _logger;
+
+    public BillingAccountService(BillingCatalogRepository catalog, OrgBillingRepository orgs, EntitlementService entitlements, IStripeGateway stripe,
+        StripeSubscriptionSync sync, IOptions<BillingOptions> options, TimeProvider clock, ILogger<BillingAccountService> logger)
+    {
+        _catalog = catalog;
+        _orgs = orgs;
+        _entitlements = entitlements;
+        _stripe = stripe;
+        _sync = sync;
+        _options = options.Value;
+        _clock = clock;
+        _logger = logger;
+    }
+
+    // ================================================================== checkout
+    public async Task<CheckoutResult> StartSubscriptionCheckoutAsync(Guid orgId, Guid userId, string? userEmail, string product, string planKey, string interval,
+        string? successUrl, string? cancelUrl, CancellationToken ct)
+    {
+        var org = await RequireOrgAsync(orgId, ct);
+        var (plan, price) = await ResolvePublicPriceAsync(product, planKey, interval, orgId, ct);
+
+        var existing = await _orgs.GetSubscriptionAsync(orgId, product, ct);
+        if (existing is not null && SubscriptionStatus.Live.Contains(existing.Status) && existing.Status != SubscriptionStatus.Incomplete)
+            throw BillingException.Conflict("The organization already has a subscription for this product. Use the plan change endpoint instead.", "subscription_exists");
+
+        var success = ValidateRedirect(successUrl ?? _options.Stripe.CheckoutSuccessUrl, "successUrl");
+        var cancel = ValidateRedirect(cancelUrl ?? _options.Stripe.CheckoutCancelUrl, "cancelUrl");
+        var customer = await EnsureCustomerAsync(orgId, org.Name, userEmail, ct);
+
+        var checkoutId = await _orgs.CreateCheckoutSessionAsync(orgId, product, "subscription", price.Id, null, 1, userId, ct);
+        var metadata = Metadata(orgId, product, checkoutId, userId);
+        metadata["nexa_plan_price_id"] = price.Id.ToString();
+        var session = await _stripe.CreateSubscriptionCheckoutAsync(customer.StripeCustomerId, price.StripePriceId!, existing is null ? plan.TrialDays : 0, metadata,
+            success, cancel, $"nexa-checkout-{checkoutId}", ct);
+        await _orgs.SetCheckoutStripeIdAsync(checkoutId, session.Id, ct);
+        await _orgs.AddBillingEventAsync(orgId, product, "checkout.created", null, new { checkoutId, plan = plan.Key, interval, priceVersion = price.Version }, $"user:{userId}", null, null, ct);
+        return new CheckoutResult(checkoutId, session.Id, session.Url);
+    }
+
+    public async Task<CheckoutResult> StartAddonCheckoutAsync(Guid orgId, Guid userId, string? userEmail, string product, string addonCode, int quantity,
+        string? successUrl, string? cancelUrl, CancellationToken ct)
+    {
+        if (quantity is < 1 or > 100) throw BillingException.BadRequest("Quantity must be between 1 and 100.");
+        var org = await RequireOrgAsync(orgId, ct);
+        var addon = await _catalog.GetAddonByCodeAsync(addonCode, ct);
+        if (addon is null || !addon.IsActive || !addon.IsPublic || !string.Equals(addon.ProductKey, product, StringComparison.OrdinalIgnoreCase))
+            throw BillingException.NotFound($"Add-on '{addonCode}' is not available for {product}.");
+        if (addon.Kind != "one_time_credit") throw BillingException.BadRequest("Only one-time credit add-ons can be bought through this endpoint.");
+
+        // Add-ons need an active subscription whose plan includes the required feature (e.g. AI for AI Boost).
+        var ctx = await _entitlements.LoadContextAsync(orgId, product, ct);
+        if (!ctx.Access.IsFull)
+            throw new BillingException(402, "subscription_required", "An active subscription is required to buy add-ons.", new { reason = ctx.Access.Reason });
+        if (addon.RequiresFeatureKey is { } required && ctx.Entitlements.Get(FeatureKeys.Short(product, required)) is { Enabled: false })
+            throw new BillingException(403, "feature_not_included", $"The current plan does not include '{FeatureKeys.Short(product, required)}'.");
+
+        var price = (await _catalog.ListAddonPricesAsync(new[] { addon.Id }, ct)).FirstOrDefault(p => p.BillingInterval == BillingInterval.OneTime)
+                    ?? throw BillingException.Conflict("The add-on has no active price.", "price_not_available");
+        if (string.IsNullOrEmpty(price.StripePriceId)) throw BillingException.Conflict("The add-on price is not synchronized with Stripe yet.", "price_not_synced");
+
+        var success = ValidateRedirect(successUrl ?? _options.Stripe.CheckoutSuccessUrl, "successUrl");
+        var cancel = ValidateRedirect(cancelUrl ?? _options.Stripe.CheckoutCancelUrl, "cancelUrl");
+        var customer = await EnsureCustomerAsync(orgId, org.Name, userEmail, ct);
+
+        var checkoutId = await _orgs.CreateCheckoutSessionAsync(orgId, product, "addon", null, price.Id, quantity, userId, ct);
+        var metadata = Metadata(orgId, product, checkoutId, userId);
+        metadata["nexa_addon_price_id"] = price.Id.ToString();
+        metadata["nexa_addon"] = addon.Code;
+        metadata["nexa_quantity"] = quantity.ToString();
+        var session = await _stripe.CreatePaymentCheckoutAsync(customer.StripeCustomerId, price.StripePriceId, quantity, metadata, success, cancel,
+            $"nexa-checkout-{checkoutId}", ct);
+        await _orgs.SetCheckoutStripeIdAsync(checkoutId, session.Id, ct);
+        await _orgs.AddBillingEventAsync(orgId, product, "checkout.created", null, new { checkoutId, addon = addon.Code, quantity }, $"user:{userId}", null, null, ct);
+        return new CheckoutResult(checkoutId, session.Id, session.Url);
+    }
+
+    public async Task<string> CreatePortalSessionAsync(Guid orgId, string? returnUrl, CancellationToken ct)
+    {
+        var customer = await _orgs.GetCustomerAsync(orgId, ct) ?? throw BillingException.NotFound("The organization has no billing account yet.");
+        var url = ValidateRedirect(returnUrl ?? _options.Stripe.PortalReturnUrl, "returnUrl");
+        return await _stripe.CreatePortalSessionAsync(customer.StripeCustomerId, url, _options.Stripe.PortalConfigurationId, ct);
+    }
+
+    // ================================================================== plan changes
+    public async Task<ChangePreview> PreviewChangeAsync(Guid orgId, string product, string planKey, string interval, CancellationToken ct)
+    {
+        var (sub, current, targetPlan, targetPrice, kind) = await PrepareChangeAsync(orgId, product, planKey, interval, ct);
+        if (kind == PlanChangeKind.Upgrade)
+        {
+            var preview = await _stripe.PreviewChangeAsync(sub.StripeCustomerId!, sub.StripeSubscriptionId!, sub.StripeSubscriptionItemId!, targetPrice.StripePriceId!,
+                _options.Stripe.UpgradeProrationBehavior, ct);
+            return new ChangePreview("upgrade", "immediately_after_payment", _clock.GetUtcNow(), sub.PlanKey, sub.BillingInterval, targetPlan.Key, targetPrice.BillingInterval,
+                preview.AmountDueMinor, preview.Currency, preview.Lines.Select(l => (object)new { description = l.Description, amountMinor = l.AmountMinor }).ToList());
+        }
+        return new ChangePreview("downgrade", "period_end", sub.CurrentPeriodEnd, sub.PlanKey, sub.BillingInterval, targetPlan.Key, targetPrice.BillingInterval,
+            0, current.Currency, null);
+    }
+
+    public async Task<object> ChangePlanAsync(Guid orgId, Guid userId, string product, string planKey, string interval, string idempotencyKey, CancellationToken ct)
+    {
+        var (sub, current, targetPlan, targetPrice, kind) = await PrepareChangeAsync(orgId, product, planKey, interval, ct);
+        var actor = $"user:{userId}";
+
+        if (kind == PlanChangeKind.Upgrade)
+        {
+            // A pending downgrade is superseded by an upgrade: release the schedule first.
+            if (sub.StripeScheduleId is not null) await _stripe.ReleaseScheduleAsync(sub.StripeScheduleId, ct);
+            var updated = await _stripe.ChangeSubscriptionPriceAsync(sub.StripeSubscriptionId!, sub.StripeSubscriptionItemId!, targetPrice.StripePriceId!,
+                _options.Stripe.UpgradeProrationBehavior, $"nexa-upgrade-{sub.Id}-{idempotencyKey}", ct);
+            await _sync.ApplyAsync(updated, _clock.GetUtcNow(), null, ct);
+            var pendingPayment = updated.PendingUpdate is not null;
+            await _orgs.AddBillingEventAsync(orgId, product, pendingPayment ? "subscription.upgrade_pending_payment" : "subscription.upgraded", sub.Id,
+                new { from = sub.PlanKey, fromInterval = sub.BillingInterval, to = targetPlan.Key, toInterval = targetPrice.BillingInterval }, actor, null, null, ct);
+            return new
+            {
+                kind = "upgrade",
+                status = pendingPayment ? "pending_payment" : "applied",
+                latestInvoiceId = updated.LatestInvoiceId,
+                message = pendingPayment
+                    ? "The upgrade is applied once the proration invoice is paid. The current plan stays active meanwhile."
+                    : "The upgrade is active.",
+            };
+        }
+
+        var stripeSub = await _stripe.GetSubscriptionAsync(sub.StripeSubscriptionId!, ct);
+        var currentPriceId = stripeSub.Items.Data.First(i => i.Id == sub.StripeSubscriptionItemId).Price.Id;
+        var scheduleId = await _stripe.ScheduleChangeAtPeriodEndAsync(stripeSub, currentPriceId, targetPrice.StripePriceId!, targetPrice.BillingInterval, ct);
+        await _orgs.SetPendingChangeAsync(sub.Id, targetPrice.Id, sub.CurrentPeriodEnd, scheduleId, ct);
+        await _orgs.AddBillingEventAsync(orgId, product, "subscription.downgrade_scheduled", sub.Id,
+            new { from = sub.PlanKey, to = targetPlan.Key, toInterval = targetPrice.BillingInterval, effectiveAt = sub.CurrentPeriodEnd, scheduleId }, actor, null, null, ct);
+        EntitlementService.Invalidate(orgId);
+        return new { kind = "downgrade", status = "scheduled", effectiveAt = sub.CurrentPeriodEnd };
+    }
+
+    public async Task<object> CancelPendingChangeAsync(Guid orgId, Guid userId, string product, CancellationToken ct)
+    {
+        var sub = await RequireStripeSubscriptionAsync(orgId, product, ct);
+        if (sub.PendingPlanPriceId is null) throw BillingException.Conflict("There is no pending plan change.", "no_pending_change");
+        if (sub.StripeScheduleId is not null) await _stripe.ReleaseScheduleAsync(sub.StripeScheduleId, ct);
+        await _orgs.SetPendingChangeAsync(sub.Id, null, null, null, ct);
+        await _orgs.AddBillingEventAsync(orgId, product, "subscription.pending_change_canceled", sub.Id, new { }, $"user:{userId}", null, null, ct);
+        EntitlementService.Invalidate(orgId);
+        return new { status = "canceled" };
+    }
+
+    public async Task<object> CancelAsync(Guid orgId, Guid userId, string product, CancellationToken ct)
+    {
+        var sub = await RequireStripeSubscriptionAsync(orgId, product, ct);
+        var updated = await _stripe.SetCancelAtPeriodEndAsync(sub.StripeSubscriptionId!, true, ct);
+        await _sync.ApplyAsync(updated, _clock.GetUtcNow(), null, ct);
+        await _orgs.AddBillingEventAsync(orgId, product, "subscription.cancel_requested", sub.Id, new { effectiveAt = sub.CurrentPeriodEnd }, $"user:{userId}", null, null, ct);
+        return new { status = "cancel_at_period_end", effectiveAt = sub.CurrentPeriodEnd };
+    }
+
+    public async Task<object> ReactivateAsync(Guid orgId, Guid userId, string product, CancellationToken ct)
+    {
+        var sub = await RequireStripeSubscriptionAsync(orgId, product, ct);
+        if (!sub.CancelAtPeriodEnd) throw BillingException.Conflict("The subscription is not scheduled for cancellation.", "not_canceling");
+        var updated = await _stripe.SetCancelAtPeriodEndAsync(sub.StripeSubscriptionId!, false, ct);
+        await _sync.ApplyAsync(updated, _clock.GetUtcNow(), null, ct);
+        await _orgs.AddBillingEventAsync(orgId, product, "subscription.reactivated", sub.Id, new { }, $"user:{userId}", null, null, ct);
+        return new { status = "active" };
+    }
+
+    // ================================================================== helpers
+    private async Task<(SubscriptionRow Sub, PlanPriceRow Current, PlanRow TargetPlan, PlanPriceRow TargetPrice, PlanChangeKind Kind)> PrepareChangeAsync(
+        Guid orgId, string product, string planKey, string interval, CancellationToken ct)
+    {
+        var sub = await RequireStripeSubscriptionAsync(orgId, product, ct);
+        if (sub.Status is not (SubscriptionStatus.Active or SubscriptionStatus.Trialing))
+            throw BillingException.Conflict($"Plan changes are not allowed while the subscription is {sub.Status}. Settle the balance first.", "subscription_not_active");
+        var current = sub.PlanPriceId is { } cp ? await _catalog.GetPlanPriceAsync(cp, ct) : null;
+        if (current is null) throw BillingException.Conflict("The current subscription has no known price.", "unknown_current_price");
+        var (targetPlan, targetPrice) = await ResolvePublicPriceAsync(product, planKey, interval, orgId, ct);
+        if (targetPrice.Currency != current.Currency) throw BillingException.BadRequest("Changing currency is not supported.");
+        var kind = PlanChangePolicy.Classify(
+            new PlanChangeTarget(sub.PlanId, sub.PlanTierRank, current.BillingInterval, current.UnitAmountMinor),
+            new PlanChangeTarget(targetPlan.Id, targetPlan.TierRank, targetPrice.BillingInterval, targetPrice.UnitAmountMinor));
+        if (kind == PlanChangeKind.None) throw BillingException.Conflict("The organization is already on this plan.", "same_plan");
+        return (sub, current, targetPlan, targetPrice, kind);
+    }
+
+    private async Task<SubscriptionRow> RequireStripeSubscriptionAsync(Guid orgId, string product, CancellationToken ct)
+    {
+        var sub = await _orgs.GetSubscriptionAsync(orgId, product, ct) ?? throw BillingException.NotFound("The organization has no subscription for this product.");
+        if (sub.BillingMode != "stripe" || sub.StripeSubscriptionId is null || sub.IsCustom)
+            throw BillingException.Conflict("This subscription is managed by CreativeOne (custom / manual billing). Contact your account manager.", "managed_subscription");
+        if (sub.StripeSubscriptionItemId is null) throw BillingException.Conflict("The subscription is still being synchronized with Stripe.", "subscription_syncing");
+        return sub;
+    }
+
+    private async Task<(PlanRow Plan, PlanPriceRow Price)> ResolvePublicPriceAsync(string product, string planKey, string interval, Guid orgId, CancellationToken ct)
+    {
+        if (interval is not (BillingInterval.Month or BillingInterval.Year)) throw BillingException.BadRequest("Interval must be 'month' or 'year'.");
+        var plan = await _catalog.GetPlanByKeyAsync(planKey, ct);
+        var visible = plan is not null && plan.IsActive && string.Equals(plan.ProductKey, product, StringComparison.OrdinalIgnoreCase)
+                      && (plan.IsPublic || (plan.IsCustom && plan.CustomOrgId == orgId));
+        if (!visible) throw BillingException.NotFound($"Plan '{planKey}' is not available for {product}.");
+        var price = await _catalog.GetCurrentPlanPriceAsync(plan!.Id, interval, "USD", ct);
+        if (price is null || (!price.IsPublic && !plan.IsCustom)) throw BillingException.NotFound($"Plan '{planKey}' has no {interval}ly price.");
+        if (string.IsNullOrEmpty(price.StripePriceId)) throw BillingException.Conflict("This price is not synchronized with Stripe yet (run the catalog sync).", "price_not_synced");
+        return (plan, price);
+    }
+
+    private async Task<OrganizationRow> RequireOrgAsync(Guid orgId, CancellationToken ct)
+    {
+        var org = await _orgs.GetOrganizationAsync(orgId, ct);
+        if (org is null || org.DeletedAt is not null) throw BillingException.NotFound("Organization not found.");
+        if (!string.Equals(org.Status, "active", StringComparison.OrdinalIgnoreCase)) throw BillingException.Forbidden("The organization is suspended.", "organization_suspended");
+        return org;
+    }
+
+    private async Task<BillingCustomerRow> EnsureCustomerAsync(Guid orgId, string orgName, string? email, CancellationToken ct) =>
+        await _orgs.GetOrCreateCustomerAsync(orgId, async () =>
+        {
+            var (id, live) = await _stripe.CreateCustomerAsync(orgId, orgName, email, ct);
+            _logger.LogInformation("Created Stripe customer for org {OrgId}", orgId);
+            return (id, live, email, orgName);
+        }, ct);
+
+    private static Dictionary<string, string> Metadata(Guid orgId, string product, Guid checkoutId, Guid userId) => new()
+    {
+        ["nexa_org_id"] = orgId.ToString(),
+        ["nexa_product"] = product,
+        ["nexa_checkout_id"] = checkoutId.ToString(),
+        ["nexa_user_id"] = userId.ToString(),
+    };
+
+    /// <summary>Redirect URLs must be absolute and belong to an allowed origin (prevents open redirects through Stripe).</summary>
+    public string ValidateRedirect(string? url, string field)
+    {
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != "https" && uri.Scheme != "http"))
+            throw BillingException.BadRequest($"{field} must be an absolute http(s) URL.", "invalid_redirect_url");
+        var origin = uri.GetLeftPart(UriPartial.Authority);
+        var allowed = _options.AllowedRedirectOrigins.Any(o => string.Equals(o.TrimEnd('/'), origin, StringComparison.OrdinalIgnoreCase));
+        if (!allowed) throw BillingException.BadRequest($"{field} origin '{origin}' is not allowed (Billing:AllowedRedirectOrigins).", "redirect_origin_not_allowed");
+        return url;
+    }
+}

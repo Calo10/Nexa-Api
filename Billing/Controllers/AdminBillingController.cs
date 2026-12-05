@@ -1,0 +1,266 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using NexaApi.Billing.Auth;
+using NexaApi.Billing.Data;
+using NexaApi.Billing.Domain;
+using NexaApi.Billing.Dtos;
+using NexaApi.Billing.Services;
+using NexaApi.Billing.Stripe;
+
+namespace NexaApi.Billing.Controllers;
+
+/// <summary>
+/// CreativeOne administration (console → billing). Auth: X-Nexa-Service-Key with scope billing.admin.
+/// The human operator is passed in X-Nexa-Actor (e.g. the admin's email) and recorded in the audit trail.
+/// </summary>
+[ApiController]
+[Route("v1/admin/billing")]
+[Authorize(Policy = ServiceAuth.AdminPolicy)]
+[EnableRateLimiting(BillingModule.AdminRateLimit)]
+[TypeFilter(typeof(BillingExceptionFilter))]
+public class AdminBillingController : ControllerBase
+{
+    private readonly BillingCatalogRepository _catalog;
+    private readonly OrgBillingRepository _orgs;
+    private readonly BillingAdminService _admin;
+    private readonly EntitlementService _entitlements;
+    private readonly UsageService _usage;
+    private readonly CreditService _credits;
+    private readonly CatalogSyncService _sync;
+    private readonly WebhookEventStore _events;
+    private readonly StripeWebhookProcessor _webhooks;
+    private readonly BillingMaintenanceWorker? _maintenance;
+
+    public AdminBillingController(BillingCatalogRepository catalog, OrgBillingRepository orgs, BillingAdminService admin, EntitlementService entitlements,
+        UsageService usage, CreditService credits, CatalogSyncService sync, WebhookEventStore events, StripeWebhookProcessor webhooks,
+        IEnumerable<IHostedService> hosted)
+    {
+        _catalog = catalog;
+        _orgs = orgs;
+        _admin = admin;
+        _entitlements = entitlements;
+        _usage = usage;
+        _credits = credits;
+        _sync = sync;
+        _events = events;
+        _webhooks = webhooks;
+        _maintenance = hosted.OfType<BillingMaintenanceWorker>().FirstOrDefault();
+    }
+
+    private string Actor
+    {
+        get
+        {
+            var client = User.FindFirst(ServiceAuth.ClientClaim)?.Value ?? "unknown";
+            var human = Request.Headers["X-Nexa-Actor"].ToString();
+            human = new string(human.Where(ch => !char.IsControl(ch)).Take(150).ToArray());
+            return string.IsNullOrWhiteSpace(human) ? $"service:{client}" : $"service:{client}/{human}";
+        }
+    }
+
+    // ------------------------------------------------------------------ catalog
+    [HttpGet("catalog")]
+    public async Task<IActionResult> Catalog([FromQuery] string? product, CancellationToken ct)
+    {
+        var plans = await _catalog.ListPlansAsync(product, ct);
+        var prices = await _catalog.ListPlanPricesAsync(plans.Select(p => p.Id), ct);
+        var values = await _catalog.GetPlanValuesForPlansAsync(plans.Select(p => p.Id), ct);
+        var addons = await _catalog.ListAddonsAsync(product, ct);
+        var addonPrices = await _catalog.ListAddonPricesAsync(addons.Select(a => a.Id), ct);
+        return Ok(new
+        {
+            products = await _catalog.ListProductsAsync(false, ct),
+            plans = plans.Select(p => new
+            {
+                plan = p,
+                prices = prices.Where(x => x.PlanId == p.Id),
+                entitlements = values.Where(v => v.PlanId == p.Id).ToDictionary(v => v.FeatureKey, v => v.ValueJson),
+            }),
+            addons = addons.Select(a => new { addon = a, prices = addonPrices.Where(x => x.AddonId == a.Id) }),
+        });
+    }
+
+    [HttpGet("products/{product}/features")]
+    public async Task<IActionResult> Features(string product, CancellationToken ct) => Ok(await _catalog.ListFeaturesAsync(product.ToLowerInvariant(), ct));
+
+    [HttpPatch("features/{featureKey}")]
+    public async Task<IActionResult> UpdateFeature(string featureKey, [FromBody] UpdateFeatureRequest body, CancellationToken ct)
+    {
+        await _admin.UpdateFeatureAsync(featureKey, body.RolloutStatus, body.IsCustomerVisible, body.DisplayName, Actor, ct);
+        return NoContent();
+    }
+
+    [HttpPost("plans")]
+    public async Task<IActionResult> CreatePlan([FromBody] CreatePlanRequest body, CancellationToken ct)
+    {
+        var id = await _admin.CreatePlanAsync(body.ProductCode.ToLowerInvariant(), body.Key, body.Name, body.Description, body.TierRank, body.TrialDays, body.IsPublic,
+            BillingViews.ToJsonStrings(body.Entitlements), Actor, ct);
+        return Ok(new { id });
+    }
+
+    [HttpPatch("plans/{planKey}")]
+    public async Task<IActionResult> UpdatePlan(string planKey, [FromBody] UpdatePlanRequest body, CancellationToken ct)
+    {
+        await _admin.UpdatePlanAsync(planKey, body.Name, body.Description, body.IsActive, body.IsPublic, body.TierRank, body.TrialDays, Actor, ct);
+        return NoContent();
+    }
+
+    [HttpPut("plans/{planKey}/entitlements")]
+    public async Task<IActionResult> SetPlanEntitlements(string planKey, [FromBody] PlanEntitlementsRequest body, CancellationToken ct)
+    {
+        await _admin.SetPlanEntitlementsAsync(planKey, BillingViews.ToJsonStrings(body.Entitlements), Actor, ct);
+        return NoContent();
+    }
+
+    [HttpPost("plans/{planKey}/prices")]
+    public async Task<IActionResult> AddPrice(string planKey, [FromBody] AddPriceRequest body, CancellationToken ct) =>
+        Ok(await _admin.AddPlanPriceAsync(planKey, body.Interval, string.IsNullOrWhiteSpace(body.Currency) ? "USD" : body.Currency, body.AmountMinor, body.IsPublic, Actor, ct));
+
+    /// <summary>Pushes plans / add-on prices to Stripe. dryRun defaults to true: nothing is created unless dryRun=false.</summary>
+    [HttpPost("catalog/sync")]
+    public async Task<IActionResult> SyncCatalog([FromQuery] string? product, [FromQuery] bool dryRun = true, CancellationToken ct = default)
+    {
+        var actions = await _sync.SyncAsync(product?.ToLowerInvariant(), dryRun, ct);
+        if (!dryRun) await _orgs.AddAuditAsync(null, "billing.catalog_synced", "stripe_catalog", null, Actor, new { product, actions }, ct);
+        return Ok(new { dryRun, actions });
+    }
+
+    // ------------------------------------------------------------------ organizations
+    [HttpGet("orgs/{orgId:guid}")]
+    public async Task<IActionResult> Org(Guid orgId, CancellationToken ct)
+    {
+        var org = await _orgs.GetOrganizationAsync(orgId, ct) ?? throw BillingException.NotFound("Organization not found.");
+        var subs = await _orgs.ListSubscriptionsAsync(orgId, ct);
+        return Ok(new
+        {
+            organization = org,
+            customer = await _orgs.GetCustomerAsync(orgId, ct),
+            subscriptions = subs.Select(s => BillingViews.Subscription(s, includeInternal: true)),
+            overrides = await _orgs.ListOverridesAsync(orgId, null, ct),
+            invoices = await _orgs.ListInvoicesAsync(orgId, 20, ct),
+            events = await _orgs.ListBillingEventsAsync(orgId, null, 50, ct),
+        });
+    }
+
+    [HttpGet("orgs/{orgId:guid}/products/{product}/entitlements")]
+    public async Task<IActionResult> OrgEntitlements(Guid orgId, string product, CancellationToken ct) =>
+        Ok(BillingViews.Entitlements(await _entitlements.GetAsync(orgId, product, fresh: true, ct), customerView: false));
+
+    [HttpPut("orgs/{orgId:guid}/products/{product}/overrides/{featureKey}")]
+    public async Task<IActionResult> SetOverride(Guid orgId, string product, string featureKey, [FromBody] OverrideRequest body, CancellationToken ct)
+    {
+        await _admin.SetOverrideAsync(orgId, product.ToLowerInvariant(), featureKey, body.Value.GetRawText(), body.EffectiveFrom, body.ExpiresAt, body.Reason, Actor, ct);
+        return NoContent();
+    }
+
+    [HttpDelete("orgs/{orgId:guid}/products/{product}/overrides/{featureKey}")]
+    public async Task<IActionResult> DeleteOverride(Guid orgId, string product, string featureKey, CancellationToken ct)
+    {
+        await _admin.DeleteOverrideAsync(orgId, product.ToLowerInvariant(), featureKey, Actor, ct);
+        return NoContent();
+    }
+
+    [HttpPost("orgs/{orgId:guid}/products/{product}/suspend")]
+    public async Task<IActionResult> Suspend(Guid orgId, string product, [FromBody] SuspendRequest body, CancellationToken ct)
+    {
+        await _admin.SuspendAsync(orgId, product.ToLowerInvariant(), true, body.Reason, Actor, ct);
+        return NoContent();
+    }
+
+    [HttpPost("orgs/{orgId:guid}/products/{product}/unsuspend")]
+    public async Task<IActionResult> Unsuspend(Guid orgId, string product, CancellationToken ct)
+    {
+        await _admin.SuspendAsync(orgId, product.ToLowerInvariant(), false, null, Actor, ct);
+        return NoContent();
+    }
+
+    [HttpPost("orgs/{orgId:guid}/products/{product}/manual-plan")]
+    public async Task<IActionResult> ManualPlan(Guid orgId, string product, [FromBody] ManualPlanRequest body, CancellationToken ct) =>
+        Ok(await _admin.AssignManualPlanAsync(orgId, product.ToLowerInvariant(), body.PlanKey, body.Interval, body.Status, body.PeriodEnd, body.ContractStartsAt,
+            body.ContractEndsAt, body.Reason, Actor, ct));
+
+    [HttpPost("orgs/{orgId:guid}/custom-subscriptions")]
+    public async Task<IActionResult> CustomSubscription(Guid orgId, [FromBody] CustomSubscriptionBody body, CancellationToken ct) =>
+        Ok(await _admin.CreateCustomSubscriptionAsync(orgId, new CustomSubscriptionRequest(body.ProductCode, body.Name, body.BasePlanKey,
+            BillingViews.ToJsonStrings(body.Entitlements), body.AmountMinor, string.IsNullOrWhiteSpace(body.Interval) ? "month" : body.Interval,
+            string.IsNullOrWhiteSpace(body.Currency) ? "USD" : body.Currency, string.IsNullOrWhiteSpace(body.BillingMode) ? "manual" : body.BillingMode,
+            body.ContractStartsAt, body.ContractEndsAt, body.DaysUntilDue <= 0 ? 30 : body.DaysUntilDue, body.Reason), Actor, ct));
+
+    [HttpGet("orgs/{orgId:guid}/products/{product}/credits")]
+    public async Task<IActionResult> Credits(Guid orgId, string product, CancellationToken ct) => Ok(new
+    {
+        grants = (await _credits.ListGrantsAsync(orgId, product.ToLowerInvariant(), ct)).Select(BillingViews.Grant),
+        transactions = await _credits.ListTransactionsAsync(orgId, product.ToLowerInvariant(), 100, ct),
+    });
+
+    [HttpPost("orgs/{orgId:guid}/products/{product}/credits")]
+    public async Task<IActionResult> GrantCredits(Guid orgId, string product, [FromBody] CreditGrantRequest body,
+        [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(idempotencyKey)) throw BillingException.BadRequest("An Idempotency-Key header is required.", "idempotency_key_required");
+        var grant = await _credits.GrantAdjustmentAsync(orgId, product.ToLowerInvariant(), body.CreditType, body.Amount, body.CostBudgetUsd, body.ExpiresAt,
+            body.Reason, Actor, $"admin:{idempotencyKey}", ct);
+        return grant is null ? Ok(new { replayed = true }) : Ok(BillingViews.Grant(grant));
+    }
+
+    [HttpPost("orgs/{orgId:guid}/products/{product}/usage/adjust")]
+    public async Task<IActionResult> AdjustUsage(Guid orgId, string product, [FromBody] UsageAdjustRequest body,
+        [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey, CancellationToken ct)
+    {
+        await _usage.AdjustAsync(orgId, product.ToLowerInvariant(), body.FeatureKey, body.Delta, body.Reason, Actor, $"admin-adjust:{idempotencyKey}", ct);
+        return NoContent();
+    }
+
+    [HttpPost("orgs/{orgId:guid}/products/{product}/usage/reconcile")]
+    public async Task<IActionResult> Reconcile(Guid orgId, string product, [FromQuery] bool fix = false, CancellationToken ct = default) =>
+        Ok(new { fix, drift = await _usage.ReconcileAsync(orgId, product.ToLowerInvariant(), fix, Actor, ct) });
+
+    [HttpGet("orgs/{orgId:guid}/events")]
+    public async Task<IActionResult> Events(Guid orgId, [FromQuery] string? product, [FromQuery] int take = 100, CancellationToken ct = default) =>
+        Ok(await _orgs.ListBillingEventsAsync(orgId, product, Math.Clamp(take, 1, 500), ct));
+
+    // ------------------------------------------------------------------ AI pricing
+    [HttpGet("ai/model-pricing")]
+    public async Task<IActionResult> ModelPricing(CancellationToken ct) => Ok(await _catalog.ListModelPricingAsync(ct));
+
+    /// <summary>Adds a pricing version (closes the previous one at EffectiveFrom). Prices must come from the provider's official price list.</summary>
+    [HttpPost("ai/model-pricing")]
+    public async Task<IActionResult> AddModelPricing([FromBody] ModelPricingRequest body, CancellationToken ct)
+    {
+        var id = await _admin.AddModelPricingAsync(new ModelPricingRow
+        {
+            Provider = body.Provider, Model = body.Model, Deployment = body.Deployment, Currency = body.Currency,
+            InputPricePerMillion = body.InputPricePerMillion, OutputPricePerMillion = body.OutputPricePerMillion,
+            CachedInputPricePerMillion = body.CachedInputPricePerMillion, InputWeight = body.InputWeight, OutputWeight = body.OutputWeight,
+            CachedInputWeight = body.CachedInputWeight, EffectiveFrom = body.EffectiveFrom ?? default, Notes = body.Notes,
+        }, Actor, ct);
+        return Ok(new { id });
+    }
+
+    // ------------------------------------------------------------------ Stripe events & maintenance
+    [HttpGet("webhooks/events")]
+    public async Task<IActionResult> WebhookEvents([FromQuery] string? status, [FromQuery] string? type, [FromQuery] int take = 100, CancellationToken ct = default)
+    {
+        var rows = await _events.ListAsync(status, type, Math.Clamp(take, 1, 500), ct);
+        return Ok(rows.Select(r => new
+        {
+            r.StripeEventId, r.Type, r.Livemode, r.Status, r.Attempts, r.LastError, r.OrgId, r.StripeCreatedAt, r.ReceivedAt, r.ProcessedAt,
+        }));
+    }
+
+    [HttpPost("webhooks/events/{stripeEventId}/replay")]
+    public async Task<IActionResult> Replay(string stripeEventId, [FromQuery] bool force = true, CancellationToken ct = default)
+    {
+        var outcome = await _webhooks.ReplayAsync(stripeEventId, force, ct);
+        await _orgs.AddAuditAsync(outcome.OrgId, "billing.webhook_replayed", "stripe_event", null, Actor, new { stripeEventId, outcome.Status }, ct);
+        return Ok(outcome);
+    }
+
+    [HttpPost("maintenance/run")]
+    public async Task<IActionResult> RunMaintenance(CancellationToken ct)
+    {
+        if (_maintenance is null) throw new BillingException(409, "maintenance_disabled", "The billing maintenance worker is disabled.");
+        return Ok(await _maintenance.RunOnceAsync(ct));
+    }
+}
