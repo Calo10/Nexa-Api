@@ -44,7 +44,11 @@ public class StripeBillingOptions
     public string? CheckoutSuccessUrl { get; set; }
     public string? CheckoutCancelUrl { get; set; }
     public string? PortalReturnUrl { get; set; }
-    /// <summary>Optional Customer Portal configuration id (bpc_...).</summary>
+    /// <summary>
+    /// Customer Portal configuration id (bpc_...). Required to open the portal: the configuration must disable subscription updates and
+    /// cancellation so plan changes always go through Nexa's policy (previews, downgrade scheduling, entitlements). Without it Stripe would
+    /// apply the account's default portal, whose features Nexa does not control, so portal sessions are refused (fail closed).
+    /// </summary>
     public string? PortalConfigurationId { get; set; }
     /// <summary>create_prorations | always_invoice | none — used for immediate upgrades.</summary>
     public string UpgradeProrationBehavior { get; set; } = "always_invoice";

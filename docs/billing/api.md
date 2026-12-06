@@ -20,7 +20,10 @@ Reads are open to every member. Purchases, changes, cancellation, invoices and t
 | GET | `v1/billing/org/products/{p}/subscription` | One subscription (with pending change) |
 | GET | `v1/billing/org/products/{p}/entitlements` | Effective entitlements (customer-visible only) |
 | GET | `v1/billing/org/products/{p}/usage` | Current period usage, AI credit balance, 6 periods of history |
-| GET | `v1/billing/org/products/{p}/ai/usage` | AI tokens / cost of the period by model |
+| GET | `v1/billing/org/products/{p}/ai/usage` | AI tokens of the period (shared pool) + `budgetBlocked`; never provider costs, models or the internal budget |
+| GET | `v1/billing/org/products/{p}/addons` | Active recurring add-ons of the subscription (code, name, quantity) |
+| POST | `v1/billing/org/products/{p}/subscription/addons/{code}/preview` | Billing role. `{quantity}` → unit price, interval, `amountDueNowMinor` (proration), lines, effective. Changes nothing |
+| GET | `v1/billing/org/products/{p}/agreement` | Billing role. Customer view of the negotiated agreement (line items, discounts, promotional/standard totals, scheduled price changes, negotiated entitlements). 404 `no_agreement`. No internal notes, authors, audit or Stripe ids |
 | GET | `v1/billing/org/products/{p}/credits` | Credit grants |
 | GET | `v1/billing/org/invoices` | Invoices (billing role) |
 | POST | `v1/billing/org/products/{p}/checkout/subscription` | `{planKey, interval, successUrl?, cancelUrl?}` → Stripe Checkout URL |

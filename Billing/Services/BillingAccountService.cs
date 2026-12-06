@@ -138,6 +138,8 @@ public class BillingAccountService
 
     public async Task<string> CreatePortalSessionAsync(Guid orgId, string? returnUrl, CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(_options.Stripe.PortalConfigurationId))
+            throw BillingException.Conflict("The billing portal is not configured yet. Contact support.", "portal_not_configured");
         var customer = await _orgs.GetCustomerAsync(orgId, ct) ?? throw BillingException.NotFound("The organization has no billing account yet.");
         var url = ValidateRedirect(returnUrl ?? _options.Stripe.PortalReturnUrl, "returnUrl");
         return await _stripe.CreatePortalSessionAsync(customer.StripeCustomerId, url, _options.Stripe.PortalConfigurationId, ct);
@@ -280,6 +282,64 @@ public class BillingAccountService
         var pendingPayment = updated.PendingUpdate is not null;
         await AddonEventAsync(orgId, product, sub.Id, addon.Code, previous, quantity, pendingPayment ? "pending_payment" : "stripe", actor, ct);
         return new { addon = addon.Code, quantity, status = pendingPayment ? "pending_payment" : "applied", billing = "stripe" };
+    }
+
+    /// <summary>
+    /// Server-side preview of a recurring add-on quantity change (same validation as the change itself, nothing is modified): unit price,
+    /// interval, amount due now (proration) and the invoice lines. Increases are charged immediately; decreases credit the next invoice.
+    /// </summary>
+    public async Task<object> PreviewRecurringAddonAsync(Guid orgId, string product, string addonCode, int quantity, CancellationToken ct)
+    {
+        if (quantity is < 0 or > 100) throw BillingException.BadRequest("Quantity must be between 0 and 100.");
+        var addon = await _catalog.GetAddonByCodeAsync(addonCode, ct);
+        if (addon is null || !addon.IsActive || !addon.IsPublic || !string.Equals(addon.ProductKey, product, StringComparison.OrdinalIgnoreCase))
+            throw BillingException.NotFound($"Add-on '{addonCode}' is not available for {product}.");
+        if (addon.Kind != "recurring") throw BillingException.BadRequest("Only recurring add-ons can be added to a subscription; buy credit packs through checkout.");
+        var sub = await RequireStripeSubscriptionAsync(orgId, product, ct);
+        if (quantity > 0 && sub.Status is not (SubscriptionStatus.Active or SubscriptionStatus.Trialing))
+            throw BillingException.Conflict($"Add-ons cannot be added while the subscription is {sub.Status}.", "subscription_not_active");
+        if (sub.PendingPlanPriceId is not null)
+            throw BillingException.Conflict("Cancel the pending plan change before changing add-ons.", "pending_plan_change");
+        if (addon.RequiresFeatureKey is { } required && quantity > 0)
+        {
+            var ctx = await _entitlements.LoadContextAsync(orgId, product, ct);
+            if (ctx.Entitlements.Get(FeatureKeys.Short(product, required)) is { Enabled: false })
+                throw new BillingException(403, "feature_not_included", $"The current plan does not include '{FeatureKeys.Short(product, required)}'.");
+        }
+        var price = (await _catalog.ListAddonPricesAsync(new[] { addon.Id }, ct)).FirstOrDefault(p => p.BillingInterval == sub.BillingInterval && p.Currency == "USD")
+                    ?? throw BillingException.Conflict($"The add-on has no {sub.BillingInterval}ly price; it can only be combined with matching plans.",
+                        "addon_interval_not_supported");
+        if (string.IsNullOrEmpty(price.StripePriceId)) throw BillingException.Conflict("The add-on price is not synchronized with Stripe yet.", "price_not_synced");
+        var current = await _orgs.GetActiveAddonAsync(orgId, product, addon.Id, ct);
+        var previous = current?.Quantity ?? 0;
+        if (previous == quantity)
+            return new { addon = addon.Code, currentQuantity = previous, quantity, interval = price.BillingInterval, currency = price.Currency,
+                unitAmountMinor = price.UnitAmountMinor, amountDueNowMinor = 0L, effective = "unchanged", lines = Array.Empty<object>() };
+        var increase = quantity > previous;
+        var preview = await _stripe.PreviewItemQuantityAsync(sub.StripeCustomerId!, sub.StripeSubscriptionId!, current?.StripeSubscriptionItemId, price.StripePriceId,
+            quantity, increase ? _options.Stripe.UpgradeProrationBehavior : "create_prorations", ct);
+        return new
+        {
+            addon = addon.Code, currentQuantity = previous, quantity, interval = price.BillingInterval, currency = price.Currency,
+            unitAmountMinor = price.UnitAmountMinor,
+            // Increases are invoiced right away (payment required); decreases only credit the next invoice.
+            amountDueNowMinor = increase ? preview.AmountDueMinor : 0L,
+            effective = increase ? "immediately_after_payment" : "immediately",
+            nextRenewalAt = sub.CurrentPeriodEnd,
+            lines = preview.Lines.Select(l => (object)new { description = l.Description, amountMinor = l.AmountMinor }).ToList(),
+        };
+    }
+
+    /// <summary>Active recurring add-ons of the organization's subscription (customer view: code, name, quantity, since).</summary>
+    public async Task<object> ListOrgAddonsAsync(Guid orgId, string product, CancellationToken ct)
+    {
+        var rows = await _orgs.ListActiveAddonsAsync(orgId, product, _clock.GetUtcNow(), ct);
+        var catalog = (await _catalog.ListAddonsAsync(product, ct)).ToDictionary(a => a.Id);
+        return rows.Where(r => r.Quantity > 0).Select(r => new
+        {
+            code = r.AddonCode, name = catalog.TryGetValue(r.AddonId, out var a) ? a.Name : r.AddonCode, kind = a?.Kind, quantity = r.Quantity,
+            startsAt = r.StartsAt, endsAt = r.EndsAt,
+        }).ToList();
     }
 
     private Task AddonEventAsync(Guid orgId, string product, Guid subscriptionId, string code, int from, int to, string mode, string actor, CancellationToken ct) =>

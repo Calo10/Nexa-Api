@@ -47,7 +47,7 @@ public sealed record ModelPricingRequest([Required] string Provider, [Required] 
 // ------------------------------------------------------------------ views
 public static class BillingViews
 {
-    public static object Subscription(SubscriptionRow s, PlanPriceRow? pendingPrice = null, bool includeInternal = false) => new
+    public static object Subscription(SubscriptionRow s, PlanPriceRow? pendingPrice = null, bool includeInternal = false, PlanRow? pendingPlan = null) => new
     {
         id = s.Id,
         product = s.ProductKey,
@@ -66,6 +66,8 @@ public static class BillingViews
         pendingChange = s.PendingPlanPriceId is null ? null : new
         {
             priceId = s.PendingPlanPriceId,
+            planKey = pendingPlan?.Key,
+            planName = pendingPlan?.Name,
             interval = pendingPrice?.BillingInterval,
             amountMinor = pendingPrice?.UnitAmountMinor,
             effectiveAt = s.PendingChangeAt,

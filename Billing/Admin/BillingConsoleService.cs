@@ -761,7 +761,7 @@ public class BillingConsoleService
                 webhookSecretConfigured = !string.IsNullOrWhiteSpace(webhookSecret),
                 webhookEndpointApiVersion = _options.Console.WebhookEndpointApiVersion,
                 webhookDeliveryVerified = _options.Console.WebhookDeliveryVerified,
-                portalConfigured = !string.IsNullOrWhiteSpace(_options.Stripe.PortalConfigurationId) ? "custom_configuration" : "account_default",
+                portalConfigured = !string.IsNullOrWhiteSpace(_options.Stripe.PortalConfigurationId) ? "custom_configuration" : "not_configured_portal_disabled",
                 checkoutSuccessUrlConfigured = !string.IsNullOrWhiteSpace(_options.Stripe.CheckoutSuccessUrl),
                 upgradeProrationBehavior = _options.Stripe.UpgradeProrationBehavior,
                 adaptivePricing = "unknown — Stripe account setting (Dashboard → Settings → Payments → Adaptive Pricing). Recommended: disabled for USD pricing.",

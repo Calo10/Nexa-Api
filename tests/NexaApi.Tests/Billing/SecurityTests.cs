@@ -43,6 +43,16 @@ public class SecurityTests
         Assert.Null(OrgCaller.From(new ClaimsPrincipal(new ClaimsIdentity())));
     }
 
+    [Fact]
+    public async Task Portal_sessions_fail_closed_without_a_portal_configuration()
+    {
+        // Stripe's account-default portal could offer plan switching outside Nexa's policy: no configuration, no portal.
+        var ex = await Assert.ThrowsAsync<BillingException>(() => AccountService("https://app.nexthire.io")
+            .CreatePortalSessionAsync(Guid.NewGuid(), "https://app.nexthire.io/billing", CancellationToken.None));
+        Assert.Equal(409, ex.StatusCode);
+        Assert.Equal("portal_not_configured", ex.Code);
+    }
+
     private static BillingAccountService AccountService(params string[] origins) =>
         new(null!, null!, null!, null!, null!, Options.Create(new BillingOptions { AllowedRedirectOrigins = origins.ToList() }), TimeProvider.System,
             NullLogger<BillingAccountService>.Instance);

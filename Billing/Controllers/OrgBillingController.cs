@@ -29,10 +29,13 @@ public class OrgBillingController : ControllerBase
     private readonly CreditService _credits;
     private readonly BillingAccountService _account;
     private readonly BillingOptions _options;
+    private readonly NexaApi.Billing.Agreements.AgreementService? _agreements;
 
     public OrgBillingController(OrgBillingRepository orgs, BillingCatalogRepository catalog, EntitlementService entitlements, UsageLedger ledger,
-        AiUsageService ai, CreditService credits, BillingAccountService account, IOptions<BillingOptions> options)
+        AiUsageService ai, CreditService credits, BillingAccountService account, IOptions<BillingOptions> options,
+        NexaApi.Billing.Agreements.AgreementService? agreements = null)
     {
+        _agreements = agreements;
         _orgs = orgs;
         _catalog = catalog;
         _entitlements = entitlements;
@@ -62,7 +65,7 @@ public class OrgBillingController : ControllerBase
         var subs = await _orgs.ListSubscriptionsAsync(Caller.OrgId, ct);
         var result = new List<object>();
         foreach (var s in subs)
-            result.Add(BillingViews.Subscription(s, s.PendingPlanPriceId is { } pp ? await _catalog.GetPlanPriceAsync(pp, ct) : null));
+            result.Add(await SubscriptionView(s, ct));
         return Ok(result);
     }
 
@@ -70,7 +73,15 @@ public class OrgBillingController : ControllerBase
     public async Task<IActionResult> Subscription(string product, CancellationToken ct)
     {
         var s = await _orgs.GetSubscriptionAsync(Caller.OrgId, product.ToLowerInvariant(), ct) ?? throw BillingException.NotFound("No subscription for this product.");
-        return Ok(BillingViews.Subscription(s, s.PendingPlanPriceId is { } pp ? await _catalog.GetPlanPriceAsync(pp, ct) : null));
+        return Ok(await SubscriptionView(s, ct));
+    }
+
+    /// <summary>Subscription view with the pending (scheduled) change resolved to its destination plan key and name.</summary>
+    private async Task<object> SubscriptionView(SubscriptionRow s, CancellationToken ct)
+    {
+        var price = s.PendingPlanPriceId is { } pp ? await _catalog.GetPlanPriceAsync(pp, ct) : null;
+        var plan = price is null ? null : await _catalog.GetPlanAsync(price.PlanId, ct);
+        return BillingViews.Subscription(s, price, pendingPlan: plan);
     }
 
     [HttpGet("products/{product}/entitlements")]
@@ -103,7 +114,9 @@ public class OrgBillingController : ControllerBase
     [HttpGet("products/{product}/ai/usage")]
     public async Task<IActionResult> AiUsage(string product, CancellationToken ct)
     {
-        var summary = await _ai.GetSummaryAsync(Caller.OrgId, product.ToLowerInvariant(), ct);
+        product = product.ToLowerInvariant();
+        var credits = await _credits.GetBalanceAsync(Caller.OrgId, product, CreditTypes.AiTokens, ct);
+        var summary = await _ai.GetCustomerSummaryAsync(Caller.OrgId, product, credits.Available, ct);
         return Ok(summary);
     }
 
@@ -113,6 +126,19 @@ public class OrgBillingController : ControllerBase
         var caller = Caller;
         var grants = await _credits.ListGrantsAsync(caller.OrgId, product.ToLowerInvariant(), ct);
         return Ok(grants.Select(BillingViews.Grant));
+    }
+
+    /// <summary>
+    /// Customer view of the negotiated agreement behind the current subscription (billing role): contracted line items, discounts with their
+    /// status, promotional and standard totals, scheduled price changes and negotiated entitlements. 404 when there is no agreement.
+    /// Internal notes, authorship, audit and payment-provider identifiers are never returned.
+    /// </summary>
+    [HttpGet("products/{product}/agreement")]
+    public async Task<IActionResult> Agreement(string product, CancellationToken ct)
+    {
+        var caller = BillingManager;
+        var view = _agreements is null ? null : await _agreements.CustomerViewAsync(caller.OrgId, product.ToLowerInvariant(), ct);
+        return view is null ? throw new BillingException(404, "no_agreement", "No negotiated agreement for this product.") : Ok(view);
     }
 
     [HttpGet("invoices")]
@@ -188,6 +214,19 @@ public class OrgBillingController : ControllerBase
         return Ok(await _account.SetRecurringAddonAsync(caller.OrgId, $"user:{caller.UserId}", product.ToLowerInvariant(), addonCode, body.Quantity, false,
             idempotencyKey, ct));
     }
+
+    /// <summary>Preview of a recurring add-on quantity change (billing role): unit price, interval, proration due now. Changes nothing.</summary>
+    [HttpPost("products/{product}/subscription/addons/{addonCode}/preview")]
+    public async Task<IActionResult> PreviewAddon(string product, string addonCode, [FromBody] RecurringAddonRequest body, CancellationToken ct)
+    {
+        var caller = BillingManager;
+        return Ok(await _account.PreviewRecurringAddonAsync(caller.OrgId, product.ToLowerInvariant(), addonCode, body.Quantity, ct));
+    }
+
+    /// <summary>Active recurring add-ons of the organization's subscription.</summary>
+    [HttpGet("products/{product}/addons")]
+    public async Task<IActionResult> Addons(string product, CancellationToken ct) =>
+        Ok(await _account.ListOrgAddonsAsync(Caller.OrgId, product.ToLowerInvariant(), ct));
 
     [HttpPost("products/{product}/subscription/cancel")]
     public async Task<IActionResult> Cancel(string product, CancellationToken ct)

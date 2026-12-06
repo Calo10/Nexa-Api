@@ -57,7 +57,7 @@ Observation: Checkout showed the price in **CRC**, because **Adaptive Pricing** 
 - **Cancellation:** enable, mode **"At the end of the billing period"**, without a retention coupon unless one is approved.
 - **Subscriptions → Switch plans / Update quantities: DISABLE.** Plan changes and add-ons must go through Nexa (`/subscription/change`, `/subscription/addons/{code}`) so the upgrade and downgrade rules and the entitlements are applied.
 - **Default return URL:** `https://<app>/billing`.
-- If a non-default configuration is used, put its id (`bpc_…`) in `Billing__Stripe__PortalConfigurationId`.
+- **Required:** put the configuration id (`bpc_…`) in `Billing__Stripe__PortalConfigurationId`. Without it Nexa refuses portal sessions (409 `portal_not_configured`, fail closed), because Stripe's account-default portal could offer plan switching outside Nexa's policy.
 - To validate, call `POST v1/billing/org/portal-session` as an owner, open the URL, and confirm that no plan switching is offered.
 
 ## 4. Repeatable validation with test clocks

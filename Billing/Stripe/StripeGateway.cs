@@ -31,6 +31,9 @@ public interface IStripeGateway
     Task<Dispute> GetDisputeAsync(string disputeId, CancellationToken ct);
     Task<Subscription> ChangeSubscriptionPriceAsync(string subscriptionId, string itemId, string newPriceId, string prorationBehavior, string idempotencyKey, CancellationToken ct);
     Task<StripeChangePreview> PreviewChangeAsync(string customerId, string subscriptionId, string itemId, string newPriceId, string prorationBehavior, CancellationToken ct);
+    /// <summary>Invoice preview of adding, re-quantifying or removing (quantity 0) one recurring add-on item. Changes nothing.</summary>
+    Task<StripeChangePreview> PreviewItemQuantityAsync(string customerId, string subscriptionId, string? itemId, string priceId, int quantity,
+        string prorationBehavior, CancellationToken ct);
     Task<string> ScheduleChangeAtPeriodEndAsync(Subscription subscription, string planItemId, string newPriceId, string newInterval, CancellationToken ct);
     /// <summary>Adds, updates (quantity) or removes (quantity 0) one recurring add-on item of a subscription.</summary>
     Task<Subscription> SetSubscriptionItemQuantityAsync(string subscriptionId, string? itemId, string priceId, int quantity, string prorationBehavior,
@@ -181,6 +184,28 @@ public class StripeGateway : IStripeGateway
             {
                 Items = new List<InvoiceSubscriptionDetailsItemOptions> { new() { Id = itemId, Price = newPriceId } },
                 ProrationBehavior = prorationBehavior == "none" ? "none" : "always_invoice",
+            },
+        }, null, ct);
+        var lines = invoice.Lines?.Data?.Select(l => (l.Description ?? "", l.Amount)).ToList() ?? new();
+        return new StripeChangePreview(invoice.AmountDue, invoice.Currency, invoice.NextPaymentAttempt, lines);
+    }
+
+    public async Task<StripeChangePreview> PreviewItemQuantityAsync(string customerId, string subscriptionId, string? itemId, string priceId, int quantity,
+        string prorationBehavior, CancellationToken ct)
+    {
+        var item = itemId is null
+            ? new InvoiceSubscriptionDetailsItemOptions { Price = priceId, Quantity = quantity }
+            : quantity == 0
+                ? new InvoiceSubscriptionDetailsItemOptions { Id = itemId, Deleted = true }
+                : new InvoiceSubscriptionDetailsItemOptions { Id = itemId, Quantity = quantity };
+        var invoice = await new InvoiceService(Client).CreatePreviewAsync(new InvoiceCreatePreviewOptions
+        {
+            Customer = customerId,
+            Subscription = subscriptionId,
+            SubscriptionDetails = new InvoiceSubscriptionDetailsOptions
+            {
+                Items = new List<InvoiceSubscriptionDetailsItemOptions> { item },
+                ProrationBehavior = prorationBehavior == "none" ? "none" : prorationBehavior,
             },
         }, null, ct);
         var lines = invoice.Lines?.Data?.Select(l => (l.Description ?? "", l.Amount)).ToList() ?? new();

@@ -732,6 +732,53 @@ public class AgreementService
 
     public Task<List<dynamic>> ListAsync(Guid? orgId, string? product, CancellationToken ct) => _repo.ListAsync(orgId, product, ct);
 
+    /// <summary>
+    /// Customer-facing view of the organization's negotiated agreement for a product (null when its current plan has no agreement).
+    /// Built from the same computation as the admin detail, then whitelisted: no internal reason, author, audit, Stripe ids or notes.
+    /// </summary>
+    public async Task<object?> CustomerViewAsync(Guid orgId, string product, CancellationToken ct)
+    {
+        var sub = await _orgs.GetSubscriptionAsync(orgId, product, ct);
+        if (sub is null || sub.PlanId == Guid.Empty) return null;
+        var a = await _repo.GetByPlanAsync(sub.PlanId, ct);
+        if (a is null || a.OrgId != orgId) return null;
+        var d = JsonSerializer.SerializeToNode(await DetailAsync(a.Id, ct), CustomerJson)!.AsObject();
+        static System.Text.Json.Nodes.JsonObject Pick(System.Text.Json.Nodes.JsonNode? n, params string[] keys)
+        {
+            var o = new System.Text.Json.Nodes.JsonObject();
+            if (n is System.Text.Json.Nodes.JsonObject src)
+                foreach (var k in keys) o[k] = src[k]?.DeepClone();
+            return o;
+        }
+        static System.Text.Json.Nodes.JsonArray PickAll(System.Text.Json.Nodes.JsonNode? n, params string[] keys) =>
+            new((n as System.Text.Json.Nodes.JsonArray ?? new()).Select(x => (System.Text.Json.Nodes.JsonNode?)Pick(x, keys)).ToArray());
+        var agreement = Pick(d["agreement"], "name", "productKey", "interval", "currency", "status", "activatedAt", "contractStartsAt", "contractEndsAt",
+            "billingEmail", "planKey");
+        var changes = new System.Text.Json.Nodes.JsonArray((d["priceChanges"] as System.Text.Json.Nodes.JsonArray ?? new())
+            .Where(c => c?["status"]?.GetValue<string>() is not "canceled")
+            .Select(c =>
+            {
+                var o = Pick(c, "effectiveAt", "appliesAt", "status");
+                o["items"] = PickAll(c?["items"], "description", "unitAmountMinor", "quantity");
+                return (System.Text.Json.Nodes.JsonNode?)o;
+            }).ToArray());
+        return new System.Text.Json.Nodes.JsonObject
+        {
+            ["agreement"] = agreement,
+            ["items"] = PickAll(d["items"], "description", "kind", "unitAmountMinor", "quantity", "amountMinor", "addonCode"),
+            ["discounts"] = PickAll(d["discounts"], "description", "type", "amountOffMinor", "percentOff", "duration", "cycles", "effectiveFrom", "effectiveUntil", "status"),
+            ["priceChanges"] = changes,
+            ["current"] = Pick(d["current"], "cycle", "periodStartsAt", "periodEndsAt", "subtotalMinor", "discountMinor", "totalMinor"),
+            ["promotion"] = Pick(d["promotion"], "status", "startsAt", "endsAt", "permanent", "promotionalTotalMinor", "postPromotionTotalMinor", "remainingCycles"),
+            ["transitions"] = PickAll(d["transitions"], "at", "kind", "totalAfterMinor"),
+            ["negotiatedEntitlements"] = new System.Text.Json.Nodes.JsonArray((d["entitlements"] as System.Text.Json.Nodes.JsonArray ?? new())
+                .Where(e => e?["negotiated"]?.GetValue<bool>() == true)
+                .Select(e => (System.Text.Json.Nodes.JsonNode?)Pick(e, "featureKey", "valueJson")).ToArray()),
+        };
+    }
+
+    private static readonly JsonSerializerOptions CustomerJson = new(JsonSerializerDefaults.Web);
+
     /// <summary>Compact agreement block for the subscription detail screen (null when the subscription's plan has no agreement).</summary>
     public async Task<object?> ForPlanAsync(Guid planId, CancellationToken ct)
     {

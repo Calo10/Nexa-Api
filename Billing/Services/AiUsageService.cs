@@ -140,6 +140,28 @@ public class AiUsageService
         };
     }
 
+    /// <summary>
+    /// Customer view of the period's AI usage: shared token pool only. Provider costs, models, multipliers and the internal AI budget are never
+    /// returned; when the internal budget is what blocks AI while tokens or credits remain, only <c>budgetBlocked = true</c> is exposed so the
+    /// product can show a "contact support" state instead of a misleading "buy credits" prompt.
+    /// </summary>
+    public async Task<object> GetCustomerSummaryAsync(Guid orgId, string product, decimal purchasedAvailable, CancellationToken ct)
+    {
+        var ctx = await _entitlements.LoadContextAsync(orgId, product, ct);
+        var tokens = ctx.Entitlements.Get(FeatureKeys.AiTokensMonthly);
+        var budget = ctx.Entitlements.Get(FeatureKeys.AiBudgetMonthly);
+        (decimal Used, decimal Reserved) cost = ctx.Period is { } p ? await _ledger.GetCostCounterAsync(orgId, ctx.ProductCode, p.Start, ct) : (0m, 0m);
+        var budgetLimited = budget is not null && budget.Source != "none" && !budget.Unlimited;
+        var budgetExhausted = budgetLimited && cost.Used + cost.Reserved >= (budget!.Limit ?? 0m);
+        var tokensLeft = tokens is not null && (tokens.Unlimited || (tokens.Remaining ?? 0) > 0);
+        return new
+        {
+            period = ctx.Period is { } pp ? new { start = pp.Start, end = pp.End } : null,
+            tokens = tokens is null ? null : new { limit = tokens.Unlimited ? null : tokens.Limit, unlimited = tokens.Unlimited, used = tokens.Used, reserved = tokens.Reserved, remaining = tokens.Remaining },
+            budgetBlocked = budgetExhausted && (tokensLeft || purchasedAvailable > 0),
+        };
+    }
+
     internal static LedgerScope BuildAiScope(BillingContext ctx, bool requireFullAccess = true)
     {
         var ai = ctx.Entitlements.Get("ai.enabled");
