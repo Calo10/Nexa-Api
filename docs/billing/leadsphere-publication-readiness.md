@@ -1,38 +1,53 @@
-# LeadSphere publication readiness (Phase 6.2)
+# LeadSphere publication readiness (updated in Phase 7)
 
-**Verdict: plans technically ready; publication NOT authorized.** Nothing is published. Rollout modes stay `Disabled` by default (then `ObserveOnly`, then `Enforced`).
-The Phase 6.1 blockers (data budget versus monitors, token allowance versus AI budget, search-pack margin) were resolved by the approved 6.2 matrix: weekly monitoring, AI search by default, AI budgets sized for actual tokens, and repriced search packs.
+**Verdict: nothing is published.**
+* Publication is not authorized, and Professional / Business have an open margin conflict (owner decision).
+* Rollout modes stay `Disabled` by default; later `ObserveOnly`, then `Enforced` (Phases 9.2 / 9.3).
+* Phase 7 applied the final commercial decisions:
+  * subscription prices unchanged;
+  * AI Boost repriced (script 010, new versioned prices with Stripe test prices);
+  * classic search 0;
+  * storage unavailable;
+  * search-pack restrictions stated.
 
 ## Plans
 
-| Plan | Price m / y | Worst reachable margin m / y (≥ 75 / 70 %) | Deliverable | Acceptance | Ready |
-|---|---|---|---|---|---|
-| Starter | $79 / $756 | 87.8 % / 84.7 % | yes (AI budget $9.50 ≥ worst $4.73) | checkout, downgrade target | ✅ pending authorization |
-| Professional | $199 / $1,908 | 82.2 % / 77.7 % | yes ($38 ≥ $21.89) | trial conversion, renewal, grace, add-on user, portal | ✅ pending authorization |
-| Business | $499 / $4,788 | 77.5 % / 71.9 % | yes ($114 ≥ $77.55) | annual purchase, cancel at period end | ✅ pending authorization |
-| Enterprise | custom | negotiated | negotiated overrides (tokens, depth, interval, users) | regression 55/55 | ✅ (sales-led, no public price) |
-| Free trial | $0, 14 days | cost $2.29 worst | yes ($1.25 AI budget covers 500k) | conversion E2E | ✅ |
+| Plan | Price m / y | Worst reachable m / y (≥ 75 / 70 %) | All tokens on research m / y | Ready |
+|---|---|---|---|---|
+| Starter | $79 / $756 | 87.8 % / 84.7 % | 81.7 % / 77.1 % | ✅ pending authorization |
+| Professional | $199 / $1,908 | 82.2 % / 77.7 % | **74.1 % / 67.6 %** (short $1.80 / $3.85) | ⏸ residual conflict (`leadsphere-profitability.md` §12.3) |
+| Business | $499 / $4,788 | 77.5 % / 71.9 % | **70.2 % / 62.8 %** (short $23.75 / $28.80) | ⏸ residual conflict |
+| Enterprise | custom | negotiated | negotiated | ✅ sales-led; regression passed in Phase 7 |
+| Free trial | $0, 14 days | cost $2.29 worst | — | ✅ |
+
+**Why Professional and Business are held:**
+* The all-research pattern used to be reachable without paying more, through unlimited search pretests. That was fixed in Leadsphere-Api 5f514c7: one pretest per search.
+* It is still reachable through scripted create → pretest → delete loops.
+* Options: (a) cap pretests per month, (b) make a pretest consume a search, (c) run pretests on gpt-4o-mini, (d) reprice. The owner decides; nothing was changed.
 
 ## Add-ons (all unpublished)
 
-| Add-on | Price | Margin (≥ 60 %) | Acceptance | Ready |
+| Add-on | Price | Margin (≥ 60 %) | Customer restrictions shown | Ready |
 |---|---|---|---|---|
-| AI searches 25 / 100 / 300 (12 months) | $39 / $129 / $349 | 87.0 / 84.3 / 82.6 % | grant after webhook only, exact amount, no depth / tokens, expiry | ✅ pending authorization (owner: confirm that search packs use plan tokens) |
-| E-mails 5,000 (12 months) | $19 | 93.4 % | grant, full refund revokes | ✅ pending authorization |
-| Additional user | $49/mo | 98.0 % [est.] | 4 users, Stripe item added | ✅ pending authorization |
-| Storage 25 GB | $15/mo | 93.2 % [est.] | — | ❌ feature `storage.bytes.max` is planned (not enforced / delivered) |
-| AI Boost 5M / 15M / 50M / 100M | $19 / $49 / $149 / $249 | 84–76 % chat, **50 / 42 / 36 / 24 %** research | exact tokens + dedicated $2/1M budget, dispute revokes | ❌ fails 60 % in a reachable case; owner decision (reprice ≈ $24 / $71 / $238 / $475, reduce tokens ≈ 4M / 10.3M / 31.4M / 52.4M, or restrict to chat) |
-| Classic web searches | — | — | — | ❌ no allowance defined (0 on every plan) |
+| AI Boost 5M / 15M | $25 / $75 | 62.0 % research, 88 % chat | tokens 1:1, valid 12 months from payment, any permitted AI operation, organization and product specific | ✅ pending authorization |
+| AI Boost 50M / 100M | $249 / $499 | 61.85 / 61.92 % at the measured rate; 59.84 / 59.92 % at the $2.00 ceiling (short $0.40 each) | idem | ⏸ owner confirms the reference rate |
+| AI searches 25 / 100 / 300 (12 months) | $39 / $129 / $349 | 87.0 / 84.3 / 82.6 % | "uses AI tokens from your balance; no extra tokens, depth, classic search or prospect capacity" (en / es) | ✅ pending authorization |
+| E-mails 5,000 (12 months) | $19 | 93.4 % | — | ✅ pending authorization |
+| Additional user | $49/mo | 98.0 % [est.] | — | ✅ pending authorization |
+| Storage 25 GB | $15/mo | — | not purchasable; publishing is refused by the API (`409 feature_not_available`) while `storage.bytes.max` is planned | ❌ unavailable (by decision) |
+| Classic web search | — | — | 0 on every plan, not advertised | ❌ unavailable (by decision) |
 
-## Acceptance
+## Acceptance (Phase 7)
 
-* **Stripe test-clock suite** (`ls62_accept.py`, run 5, 2026-12-06): **51/51 passed**; test clocks, orgs, users and billing rows removed; publication flags restored.
-* **Browser QA** (local Leadsphere-Web + Leadsphere-Api + Nexa-Api, dev DBs, owner / member, 1366 px / 390 px, en / es): usage, AI tokens, search modal (AI default, classic not included), signals (weekly, next check), trial banner and overview, add-ons, public pricing. Fixes: Leadsphere-Web 68238b6, b11d790. QA records removed. Not executed: invoices with real paid invoices in the browser (covered by Phase 6 browser E2E), Enterprise customer screens.
-* **Regression:** Nexa-Api 269, Nexa-Web 29, Leadsphere-Api 305, Leadsphere-Web 24, Prospecting 48, Nexthire-Api 482, Nexthire-Web 11; builds green.
+* **Stripe test-clock suite** (`ls7_accept.py`): 51/52. The single failure was the harness: the test portal configuration was inactive. It was fixed, and the check passes in the cross-product suite.
+  * AI Boost bought at the v2 $25 price and credited after the webhook only.
+  * Expiry checked through the credits API, with no global maintenance run.
+  * Storage purchase returns 404.
+* **Cross-product, Enterprise and browser QA:** `phase-7-integration-report.md`.
 
 ## Before publishing (owner)
 
-1. Decide AI Boost, classic allowance, storage, and search-pack token coupling.
-2. Authorize publication (plans and the ready add-ons) explicitly.
-3. Create the **live** Stripe portal configuration and live prices; set `Billing__Stripe__PortalConfigurationId`.
-4. Switch the modes to ObserveOnly for 2 weeks, review, then Enforced.
+1. Decide the Professional / Business conflict, and the AI Boost 50M / 100M reference rate.
+2. Authorize publication explicitly: plans plus the ready add-ons.
+3. Phase 9.1 live Stripe setup, including the live portal configuration and prices (`production-readiness-checklist.md` §4).
+4. Run ObserveOnly for at least 14 days and until the exit criteria hold (`observe-only-monitoring-plan.md`), then Enforced.

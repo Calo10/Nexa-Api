@@ -1,0 +1,64 @@
+# Production readiness checklist (Phase 7)
+
+**Verdict (2026-12-06): NOT ready for production.**
+* The code is integration-ready for Phase 8 (PRs into `develop`).
+* Production (Phase 9.1) needs the blockers in §1 closed.
+* Publication (Phase 9.3) additionally needs the owner decisions in §2.
+
+Legend: ✅ done and verified in Phase 7 · 🟡 done, with a caveat · ❌ open blocker · ⏸ owner decision.
+
+## 1. Technical blockers before Phase 9.1 (deployment)
+
+| # | Item | Status | Reference |
+|---|---|---|---|
+| T1 | Product-database DDL created at startup (LeadsphereDB, NexthireDB) must be a reviewed script, or explicitly accepted | ❌ | `production-deployment-runbook.md` §2.2 |
+| T2 | Rotate the Document Function keys committed to git history; move them to Key Vault | ❌ | manifest §5 item 9 |
+| T3 | Configure the inbound webhook keys (`Webhooks__InboundKeySha256` NextHire, `Webhooks__ForwardKey` Messenger) | ❌ (configuration) | manifest §5 item 10 |
+| T4 | Live Stripe setup (§4) | ❌ not executed | §4 |
+| T5 | Metrics exporter for the `billing.*` / `nexa.billing.*` meters (or the owner accepts SQL-based monitoring) | ❌ | `observe-only-monitoring-plan.md` §1 |
+| T6 | `ads-image-generator` has no AI price, so NextHire ad images stay blocked in Enforced | 🟡 accepted limitation (fail closed) | manifest §5 item 8 |
+| T7 | Leadsphere-Api `appsettings.Development.json` is tracked in `develop` (pre-existing) | ❌ review for secrets | manifest §5 item 13 |
+| T8 | Public repositories with billing code (Nexa-Api, Nexthire-Api, Nexthire-Web, Leadsphere-Prospecting) | ⏸ | manifest §5 item 2 |
+| T9 | Production inventory of existing organizations (read-only dry run) | ❌ not authorized yet | `existing-customer-migration-plan.md` |
+| T10 | Shared client versions identical (1.2.0 everywhere) | ✅ | `coordinated-pr-plan.md` §2 |
+| T11 | Regression suites green in every repository | ✅ | `phase-7-integration-report.md` §13 |
+
+## 2. Commercial decisions before Phase 9.3 (publication)
+
+| # | Item | Status |
+|---|---|---|
+| C1 | **LeadSphere Professional / Business residual margin conflict** in the "all tokens on research" pattern, reachable only through repeated search pretests. Professional: 74.1 % monthly (needs 75 %, short $1.80) and 67.6 % annual (needs 70 %, short $3.85). Business: 70.2 % / 62.8 % (short $23.75 / $28.80). Plans stay **unpublished** until the owner picks an alternative (`leadsphere-profitability.md` §12) | ⏸ |
+| C2 | AI Boost 50M / 100M: 59.84 % / 59.92 % at the $2.00 per 1M **ceiling** rate (60 % target, short $0.40 each). At the measured $1.90 they pass (61.85 % / 61.92 %) | ⏸ confirm the measured rate is the reference |
+| C3 | Starter, AI Boost 5M / 15M, search packs, e-mails 5,000, additional user: pass every threshold | ✅ ready, publication not authorized |
+| C4 | Storage 25 GB: unpublished, not purchasable; publishing is blocked by the API while its feature is planned | ✅ (stays unavailable) |
+| C5 | Classic search: 0 / 0 / 0, not advertised | ✅ |
+| C6 | NextHire: publication blockers (`phase-7-integration-report.md` §14) | ⏸ |
+| C7 | Existing-customer commercial mapping | ⏸ |
+
+## 3. Rollout modes (§18)
+
+| Mode | Behavior | Evidence |
+|---|---|---|
+| `Disabled` (default) | No billing call; legacy behavior | Unit tests in both products; the Phase 3–6 live runs started in Disabled |
+| `ObserveOnly` | Evaluates, logs `Billing would deny …`, meters; never blocks. An outage does not block | LS-Api `BillingGuardTests.ObserveOnly_logs_but_never_blocks`, `Outage_in_observe_mode_does_not_block`; NextHire equivalents; Phase 4 `nexthire-ObserveOnly` live run; Phase 7 live check (`phase-7-integration-report.md` §16) |
+| `Enforced` | Blocks with `402/403 BILLING_*`. On a Nexa outage it **fails closed** for new paid resources (`503 BILLING_SERVICE_UNAVAILABLE`), never treats an outage as unlimited, and keeps reads | `Outage_fails_closed_for_new_paid_resources_when_enforced`, `Outage_never_means_unlimited_for_boolean_gates`; metering `Confirmation_outage_is_retried_by_the_reconciler_once`; Phase 7 live check |
+| Per feature | `BillingEnforcement__Features__{key}` overrides the global mode | `BillingGuardTests` (prospects in ObserveOnly under global Enforced) |
+
+## 4. Stripe live checklist (§24, NOT executed: requires authorization in Phase 9.1)
+
+- [ ] Live secret, publishable and webhook keys in Key Vault only. Set `Billing__Stripe__AllowLiveMode=true` only in production; test keys never in production, live keys never in dev or QA.
+- [ ] Live webhook endpoint `/v1/integrations/stripe/webhook`, API version `2025-12-15.clover`, with the event list from `stripe-setup-checklist.md` §1. Send one event and verify it in the console.
+- [ ] Live catalog: catalog sync `dryRun=true`, review, then `dryRun=false` for NextHire and LeadSphere. Prices are versioned and never mutated. Unpublished items get live prices only when the owner approves them.
+- [ ] Live restricted Customer Portal configuration: payment methods, billing details, invoices, cancellation; **no subscription update**. Set `Billing__Stripe__PortalConfigurationId`.
+- [ ] Tax (Stripe Tax or not), statement descriptor, receipt and invoice e-mails, Smart Retries and dunning, all as owner decisions.
+- [ ] Payment methods and currencies: USD only; card at minimum.
+- [ ] Radar rules and the dispute contact.
+- [ ] A first live payment by an internal organization (smallest plan or a $1 private agreement price), then refund it; check that the grant is revoked and the invoice reconciles.
+- [ ] Payouts and bank account verified by finance.
+
+## 5. Go / no-go for each later phase
+
+* **Phase 8 (PRs):** go when the owner authorizes it. Code is complete and green.
+* **Phase 9.1 (deployment + live Stripe):** T1–T5, T7 and T9 closed; owner authorization.
+* **Phase 9.2 (ObserveOnly, 14 days or more):** 9.1 verified; maintenance job enabled; monitoring script scheduled.
+* **Phase 9.3 (Enforced + publication):** `observe-only-monitoring-plan.md` §4 exit criteria met; C1, C2, C6 and C7 decided; publication explicitly authorized by the owner.

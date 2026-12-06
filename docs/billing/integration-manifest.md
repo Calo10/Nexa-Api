@@ -3,7 +3,7 @@
 Central inventory of every repository taking part in centralized billing (subscriptions, entitlements, Stripe, AI consumption and product billing integration).
 **Update this file at the end of every implementation phase.**
 
-* **Last update:** 2026-12-05. Phase 4: centralized AI, messaging and automation usage metering. Nexa-Messenger-Function and Nexa-Document-Function join; Nexa-Api has no code change.
+* **Last update:** 2026-12-06. Phase 7: cross-product integration and regression testing, final LeadSphere commercial decisions (unpublished), production-readiness documents. Phase 8 not started.
 * **Canonical branch:** `feature/nexa-billing-integration`, in every affected repository.
 
 ## 1. Git rules (all remaining billing phases)
@@ -32,7 +32,7 @@ Central inventory of every repository taking part in centralized billing (subscr
 | Purpose | Central billing service: catalog, subscriptions, entitlement resolver, usage and AI metering, Stripe sync and webhooks, admin console API, negotiated agreements | Nexa platform admin console. React SPA (billing console) plus `server/` (NexaAdminApi, .NET: platform admins, session → short-lived billing token) |
 | Base branch | `develop` (90c92d4) | `develop` (489c85c). `main` (489c85c) and `develop` were pushed on 2026-12-05 with authorization; `main` is now the GitHub default branch. The repository stays private |
 | Canonical branch | `feature/nexa-billing-integration` | `feature/nexa-billing-integration` |
-| Latest implementation commit | `8271ea3` (Phase 6) | `65496c9` |
+| Latest implementation commit | `e20a0f4` (Phase 7) | `5f006b8` (Phase 7) |
 | Implemented phases | 1 Foundation (4628716) · 1.1 Hardening (d1c983a) · 2 Admin console (f4c9d9b, ebdcb2f) · 2.1 Negotiated agreements (5e688c3, f59a2d9) · 3 `customerVisible` in the internal entitlements view (9c46f44) · 5 customer billing APIs for product UIs (33e45f5) · 6 LeadSphere catalog and unpublished-price sync (a3c5a13, 8271ea3). Also includes `feature/product-subscriptions` (af233a8) | 2 Admin console (b299b2b) · 2.1 Negotiated agreements (0bb382d, 65496c9) |
 | Build | ✅ `dotnet build`: 0 errors, 0 warnings (.NET 10) | ✅ `npm run build` (tsc + Vite) · ✅ `server/` `dotnet build`: 0 errors, 0 warnings |
 | Automated tests | ✅ `dotnet test`: 195 passed, 7 skipped (integration tests that need a database) | ✅ `vitest`: 29/29 · ✅ ESLint with `--max-warnings 0` |
@@ -116,31 +116,31 @@ Canonical branch `feature/nexa-billing-integration` created from `develop` in ea
 | | **Leadsphere-Api** (private) | **Leadsphere-Prospecting** (**public**) | **Leadsphere-Web** (private) |
 |---|---|---|---|
 | Base | `develop` (c1f037b) | `develop` (226a4c8) | `develop` (77eb72e) |
-| Commits | b46790f, 2ebe9d4, 454c7b3, 25066ea, 2cf1627, ea99dfd (+ doc reference fix); **6.1:** 4c1008d | 03373e6; **6.1:** 70f1b02, 81775da | 0e3b3c1, 7558733; **6.1:** ae2f04e + trial-visibility fix |
-| Contents | Vendored `Nexa.Billing.Client` 1.1.0; guards and capacity checks under a SQL app lock; seats at sign-in; search, AI, email and workflow-execution metering with reconciler; customer billing API; `GET /api/public/pricing`; `BackgroundJobs:Enabled` gate | Vendored client; `DiscoveryAiMeter` (reserve → call → confirm/release, unresolved kept) for every gpt-5-mini call | Settings → Subscription & Billing (8 tabs + Seats), `BillingRestrictionHost`, dynamic pricing section, en/es, Vitest |
+| Commits | b46790f, 2ebe9d4, 454c7b3, 25066ea, 2cf1627, ea99dfd (+ doc reference fix); **6.1:** 4c1008d; **6.2:** ae0df50; **7:** 5f514c7 | 03373e6; **6.1:** 70f1b02, 81775da; **6.2:** 6f618a5, 0a2e06b, 10c5255 | 0e3b3c1, 7558733; **6.1:** ae2f04e + trial-visibility fix; **6.2:** 88bfdbb, 68238b6, b11d790; **7:** 1ed199a, 0da5322 |
+| Contents | Vendored `Nexa.Billing.Client` 1.2.0 (Phase 7: identical in all four consumers); guards and capacity checks under a SQL app lock; seats at sign-in; search, AI, email and workflow-execution metering with reconciler; customer billing API; `GET /api/public/pricing`; `BackgroundJobs:Enabled` gate | Vendored client; `DiscoveryAiMeter` (reserve → call → confirm/release, unresolved kept) for every gpt-5-mini call | Settings → Subscription & Billing (8 tabs + Seats), `BillingRestrictionHost`, dynamic pricing section, en/es, Vitest |
 | Build | ✅ `dotnet build` | ✅ `dotnet build` | ✅ `npm run build`; ESLint clean on the changed files (`api.ts` keeps pre-existing `any` errors) |
 | Tests | ✅ 292 passed (6.1: `GetHired_*` fixed, the fixtures predated the weak-yield recovery; no test weakened); live seat E2E 7/7 (env-gated) | ✅ 37/37 | ✅ vitest 23/23 |
 | Database | Additive, created at startup if missing: `dbo.ls_licensed_users`, `dbo.ls_billing_usage` (LeadsphereDB). No destructive change | Uses `dbo.ls_billing_usage` (created by Leadsphere-Api) | None |
 | PR readiness | 🟡 Code complete; enforcement `Disabled` by default | 🟡 Code complete | 🟡 Code complete |
 | Intended PR target | `develop` | `develop` | `develop` |
 
-### 2.5.1 Phase 6.2 roadmap
+### 2.5.1 Roadmap (§28 of the Phase 7 specification; SocialMind excluded, numbering fixed)
 
 | Phase | Scope | Status |
 |---|---|---|
-| 1 / 1.1 | Billing schema, NextHire catalog, AI pricing | done |
-| 2 / 2.1 / 2.2 | Admin console, negotiated agreements, consolidation | done |
+| 1 | Billing schema, NextHire catalog, AI pricing | done |
+| 2 – 2.2 | Admin console, negotiated agreements, consolidation | done |
 | 3 | NextHire backend enforcement | done |
 | 4 | Usage metering | done |
 | 5 | NextHire customer billing UI | done |
 | 6 | LeadSphere billing integration | done |
 | 6.1 | LeadSphere hardening and cost | done |
-| 6.2 | LeadSphere commercial finalization and acceptance | done technically; publication pending owner decisions (§5 item 15) |
-| 7 | Integration PRs into `develop` (after authorization) | not started |
-| 8 | Deployment dev → QA → production, live Stripe | not started |
-| 9 | Rollout ObserveOnly → Enforced, publication | not started |
-
-SocialMind is excluded from this roadmap.
+| 6.2 | LeadSphere commercial finalization and acceptance | done |
+| 7 | Cross-product integration and regression testing, production readiness | **done (2026-12-06); publication decisions pending** |
+| 8 | Coordinated PRs `feature/nexa-billing-integration` → `develop` (one per repository) | not started; needs owner authorization |
+| 9.1 | Deployment dev → QA → production, live Stripe | not started |
+| 9.2 | ObserveOnly in production, at least 14 days and until the exit criteria hold | not started |
+| 9.3 | Enforced and publication | not started |
 
 ### 2.6 Repositories not modified yet
 
@@ -162,10 +162,13 @@ SocialMind is excluded from this roadmap.
 | `006-custom-agreement-terms.sql` | 2.1 | Negotiated agreements: items, discounts, price changes |
 | `008-billing-leadsphere-hardening.sql` | 6.1 | Search depth `leadsphere.search.companies.max` (100 / 150 / 200), provider pricing / counters / events, trial policies and trials, the `leadsphere_trial` plan (never public), SerpAPI and CSE verified pricing. Rollback: drop the 5 new tables and delete the new features and plan rows (no customer data is touched) |
 | `007-billing-seed-leadsphere.sql` | 6 | LeadSphere v1 catalog (Starter / Professional / Business, legacy plans kept), features with rollout status, add-ons and AI Boost, internal budgets, gpt-5-mini pricing for `leadsphere-discovery`. Plans and add-ons inserted **unpublished** |
+| `010-billing-leadsphere-ai-boost-v2.sql` | 7 | LeadSphere AI Boost price version 2 ($25 / $75 / $249 / $499 for 5M / 15M / 50M / 100M; v1 closed, kept for history; names "AI Boost 5M" …), search-pack restriction descriptions. NextHire `ai_boost_*` untouched. Nothing published. Stripe test prices created by the catalog sync. Rollback in the script header |
 | `009-billing-leadsphere-commercial-final.sql` | 6.2 | Weekly monitoring feature `leadsphere.signals.interval_days.min` (7), classic-search allowance `leadsphere.search.classic.monthly` (0, planned), monitors Pro 8 / Business 20, AI budgets 9.5 / 38 / 114, search-pack price v2 ($39 / $129 / $349, v1 closed), AI Boost provider budget $2 / 1M. Nothing published. Rollback in the script header |
 
 * All scripts are additive and idempotent: no destructive statements.
 * Apply them in numeric order. They are applied to **dev only**; production has none.
+* **Product databases** also receive additive DDL at application startup (LeadsphereDB `ls_billing_usage`, `ls_licensed_users`, `ls_trial_requests`, `ls_system_emails`, new `ls_*` columns; NexthireDB `nh_billing_usage`, `nh_users.invite_expires_at`). Inventory and production treatment: `production-deployment-runbook.md` §2.
+* **Read-only operations scripts** (`scripts/billing/ops/`): `observe-only-monitoring.sql`, `existing-customer-dry-run.sql` (SELECT only).
 
 ## 4. Configuration (names only; values come from Key Vault or App Service settings, never from source control)
 
@@ -274,9 +277,16 @@ Also `BillingEnforcement__Mode` (`Disabled` / `ObserveOnly` / `Enforced`), `Bill
     * Two dev-wide `maintenance/run` calls were triggered during testing: they expired only test grants and wrote 1 MRR snapshot row.
     * Margins pass for all plans in the worst reachable case (`leadsphere-profitability.md` §10).
 
+16. **Phase 7 (2026-12-06), integration and production readiness:**
+    * **LeadSphere Professional / Business** keep a residual margin conflict in the all-research pattern. It was reachable through unlimited pretests (fixed: one pretest per search) and is still reachable through scripted create → pretest → delete loops. Professional is short $1.80 / $3.85 (m / y), Business $23.75 / $28.80. Plans stay unpublished; owner decision (`leadsphere-profitability.md` §12).
+    * **AI Boost 50M / 100M** pass at the measured research rate (61.85 / 61.92 %) and miss by $0.40 at the $2.00 ceiling. Owner confirms the reference rate.
+    * **Storage add-on** cannot be published while its feature is planned (`409 feature_not_available`). Verified live on a run-marked test add-on (`p7_publish_guard.py`, 4/4: 409 while planned, publishable once available, rows removed); the real storage add-on was not touched.
+    * **Production blockers** (`production-readiness-checklist.md` §1): product-DB startup DDL, Document key rotation, webhook keys, live Stripe setup, metrics exporter, production inventory.
+    * Vendored `Nexa.Billing.Client` aligned to 1.2.0 in Nexthire-Api and Nexa-Document-Function.
+
 ## 6. Recommended integration order (PRs into `develop`, after authorization)
 
-1. **Nexa-Api:** schema scripts 001–006, then the billing API. Every other repository depends on its contracts.
+1. **Nexa-Api:** schema scripts 001–010, then the billing API. Every other repository depends on its contracts.
 2. **Nexa-Web:** the console depends on the `/v1/admin/billing` contracts and on the shared signing key.
 3. **Product backends:** Nexthire-Api, then Leadsphere-Api (creates `ls_billing_usage`) before Leadsphere-Prospecting.
 4. **Product frontends:** Nexthire-Web and Leadsphere-Web.
@@ -314,3 +324,4 @@ Before integrating, check that all repositories agree on API contracts (`docs/bi
 | 2026-12-06 | 6 LeadSphere billing & subscription | Nexa-Api, Leadsphere-Api, Leadsphere-Prospecting, Leadsphere-Web | Nexa-Api a3c5a13, 8271ea3 + docs; Leadsphere-Api b46790f…ea99dfd; Prospecting 03373e6; Leadsphere-Web 0e3b3c1, 7558733 | LeadSphere canonical branches created from `develop` and pushed. Catalog v1 (unpublished), Stripe test prices synced (12/12), enforcement + seats + metering (`Disabled` by default), customer billing UI, dynamic pricing. Enterprise E2E 53/53, live seat E2E 7/7, browser E2E with Stripe test; test records removed. Measured gpt-5-mini cost per search; profitability decision pending. Nexa-Web: no change needed |
 | 2026-12-06 | 6.1 LeadSphere billing hardening & cost optimization | Nexa-Api, Nexa-Web, Leadsphere-Api, Leadsphere-Prospecting, Leadsphere-Web | Nexa-Api 7e90bf7, 5a7e18d + this docs commit; Nexa-Web 1f8f48e; Leadsphere-Api 4c1008d; Prospecting 70f1b02, 81775da; Leadsphere-Web ae2f04e + fix | Script 008 applied to dev only. Search depth, atomic capacity, provider metering (SerpAPI / CSE; Bing retired, no price → blocked), card-less trial with abuse protection, system e-mail log, image gating, admin pages, customer trial / credits / depth UI. Benchmark: `low` rejected. Trial and provider E2E 18/18 (local API + dev DB), test records removed. **Not ready to publish** (`leadsphere-publication-readiness.md`). New config: `BillingEnforcement:Modes:trial`, Prospecting modes `search.companies.max` / `prospects.stored.max` / `data_providers.budget.monthly`, `OpenAi:ReasoningEffort` (unset), `SystemEmail:DedupeSeconds` (60); all Disabled by default |
 | 2026-12-06 | 6.2 LeadSphere commercial finalization & acceptance | Nexa-Api, Nexa-Web, Leadsphere-Api, Leadsphere-Prospecting, Leadsphere-Web | Nexa-Api 0bed1ee, 6a930f9 + this docs commit; Nexa-Web 8388810; Leadsphere-Api ae0df50; Prospecting 10c5255; Leadsphere-Web 88bfdbb, 68238b6, b11d790 | Script 009 applied to dev only. Approved matrix and prices, actual tokens 1:1, weekly monitoring, AI search default, classic separated, bounded discovery recovery, admin credit terms. Enterprise regression 55/55; regression suites green; browser QA (owner / member, desktop / mobile, en / es) found and fixed terminology, trial overview and pricing issues. **Not publishable yet** (§5 item 15) |
+| 2026-12-06 | 7 Cross-product integration & regression | Nexa-Api, Nexa-Web, Leadsphere-Api, Leadsphere-Web, Nexthire-Api, Nexa-Document-Function (Prospecting, Nexthire-Web, Messenger: regression only) | Nexa-Api e20a0f4 + this docs/ops commit; Nexa-Web 5f006b8; Leadsphere-Api 5f514c7; Leadsphere-Web 1ed199a, 0da5322; Nexthire-Api 9ea65bf, 71384a4; Document d12ec33 | Script 010 (AI Boost v2 versioned prices $25/$75/$249/$499, never mutating v1) and publish guard for planned features; shared client 1.2.0 everywhere; search packs with en/es restrictions; 1,008-combination margin regression; A–G 68/68, Enterprise 53/53 + 55/55, modes 6/6, guard 4/4, browser LS 110/110, NH 40/40, console 63/63; runbooks, ObserveOnly plan, customer migration plan, PR plan; read-only ops SQL. Nothing published, nothing deployed, no merge |

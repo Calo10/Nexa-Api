@@ -264,7 +264,7 @@ Direct cost = AI provider + monitor data (SerpAPI) + e-mail + infrastructure tar
   a. price at the worst rate: ≈ $24 / $71 / $238 / $475;
   b. keep the prices and reduce tokens: ≈ 4M / 10.3M / 31.4M / 52.4M;
   c. restrict Boost tokens to chat / agents (research would then need plan tokens or search packs).
-  AI Boost stays **unpublished**.
+  AI Boost stays **unpublished**. **Superseded in Phase 7 (§12): repriced to $25 / $75 / $249 / $499.**
 
 ## 11. Phase 6.2 discovery benchmark (bounded recovery, variant B) [measured]
 
@@ -282,3 +282,77 @@ Direct cost = AI provider + monitor data (SerpAPI) + e-mail + infrastructure tar
 * Run-to-run variance is high (first-attempt success also rose, 32 vs 23).
 * Per ICP: Fintech Iberia relevance fell (37.5 % vs 56.7 %); HVAC scored 0 % in both (a judge limitation, not a product result).
 * A stricter prompt variant (A) was tried and rejected: 21 of 30 batches came back empty.
+
+## 12. Phase 7: final LeadSphere decisions, full combination regression [measured rates, estimated mix]
+
+Model: `p7_prof.py` (job scratch). Rates and factors:
+
+| Input | Value |
+|---|---|
+| Research (gpt-5-mini) | $1.90 per 1M (highest measured); ceiling $2.00 |
+| Chat / agents (gpt-4o-mini) | $0.60 per 1M |
+| Tokens per search at depth 100 / 150 / 200 | 33,290 / 47,558 / 66,580, × 1.6 recovery |
+| Monitors | $0.60 per month each |
+| E-mail | $0.25 per 1k |
+| Additional user | $1 [est.] |
+| Infrastructure | $3 / $8 / $20 |
+
+Card fees are shown, not deducted. Thresholds: monthly 75 %, annual 70 %, add-ons 60 %.
+
+### 12.1 AI Boost v2 (approved prices, actual tokens 1:1, dedicated provider budget $2 per 1M)
+
+| Pack | Price | Chat / agents | All research ($1.90) | At the $2.00 ceiling | Card fee |
+|---|---|---|---|---|---|
+| 5M | $25 | 88.0 % | **62.0 %** | 60.0 % | $1.03 |
+| 15M | $75 | 88.0 % | **62.0 %** | 60.0 % | $2.48 |
+| 50M | $249 | 88.0 % | **61.85 %** | 59.84 % (short $0.40) | $7.52 |
+| 100M | $499 | 88.0 % | **61.92 %** | 59.92 % (short $0.40) | $14.77 |
+
+* At the highest **measured** research rate every pack passes 60 %.
+* At the ceiling rate (the dedicated budget, $2 per 1M) the two large packs miss by $0.40 each. The owner must confirm which rate is the reference.
+* The packs stay unpublished; their new price versions exist with Stripe test prices.
+
+### 12.2 Plans
+
+| Plan | Worst reachable with included searches m / y | All tokens on research m / y | Shortfall m / y | Price needed m / y |
+|---|---|---|---|---|
+| Starter $79 / $756 | 87.8 / 84.7 % | 81.7 / 77.1 % | — | — |
+| Professional $199 / $1,908 | 82.2 / 77.7 % | **74.1 / 67.6 %** | $1.80 / $3.85 | $206.20 / $171.83 per month |
+| Business $499 / $4,788 | 77.5 / 71.9 % | **70.2 / 62.8 %** | $23.75 / $28.80 | $594 / $495 per month |
+
+### 12.3 Is "all tokens on research" reachable? (§5)
+
+Paths reviewed in Leadsphere-Api and Leadsphere-Prospecting:
+
+| Path | Spends research tokens | Bounded by | Reachable without paying more? |
+|---|---|---|---|
+| Included AI market searches | yes (gpt-5-mini) | `search.market.monthly` 25 / 100 / 300 | no (covered by §12.2 "worst reachable") |
+| Purchased search packs | yes | the pack, which is paid | needs 68 / 162 / 263 extra searches to exhaust the pool, so the pack pays for it (§12.4) |
+| AI agents creating searches | yes | the same `SearchService.CreateAsync`, metered as searches | no |
+| Automated discovery (research agent) | yes | metered as searches | no |
+| Signal / monitor evaluation | no AI (SerpAPI data only) | monitors | — |
+| Contacts-only / classic runs | no research | `search.classic.monthly` = 0 | — |
+| **Search pretest (preview)** | yes (≈ 1 batch of 5 companies, about 2–7k tokens [est.]) | **before Phase 7: nothing** (a pretest returned the search to Pending, so it could be repeated without limit) | **yes, before the fix** |
+
+**Fix (Leadsphere-Api 5f514c7):**
+* A pretest is allowed once per search. A second pretest returns `409`.
+* A classic pretest requires an included classic allowance.
+
+**Residual path:** a script that repeats create → pretest → delete. Exhausting Professional's pool this way needs thousands of pretests per month. It is reachable in principle, so the Professional and Business conflict stays open.
+
+**Alternatives for the owner** (no price or allowance was changed):
+* **(a)** cap pretests per month at the included searches (needs an additive LeadsphereDB column);
+* **(b)** make a pretest consume a search;
+* **(c)** run pretests on gpt-4o-mini;
+* **(d)** price changes as in §12.2.
+
+Starter passes even with all tokens on research.
+
+### 12.4 Combination regression
+
+* **1,008 combinations** were evaluated: 3 plans × monthly / annual × 7 search-pack sets (none, 25, 100, 300, 300 + 300, 100 + 300, 4 × 25) × 6 AI Boost sets (none, 5M, 15M, 50M, 100M, 2 × 100M) × extra users (0 / 2) × e-mail packs (0 / 1). One month, one-time packs fully consumed in that month (worst case).
+* Thresholds were applied to the weighted total and to each add-on's incremental margin. **0 combinations fail.**
+* Search packs at depth 200: 87.0 / 84.3 / 82.6 %.
+* Search packs never add tokens. A purchase can exceed the searches the token balance can run, for example Starter with a 300 pack and no Boost can run only 93 searches. The customer UI and the catalog description state this restriction in English and Spanish.
+* E-mails 5,000: 93.4 %. Additional user: 98.0 % [est.].
+* Storage 25 GB and classic search stay unpublished and unavailable.
