@@ -116,10 +116,10 @@ Canonical branch `feature/nexa-billing-integration` created from `develop` in ea
 | | **Leadsphere-Api** (private) | **Leadsphere-Prospecting** (**public**) | **Leadsphere-Web** (private) |
 |---|---|---|---|
 | Base | `develop` (c1f037b) | `develop` (226a4c8) | `develop` (77eb72e) |
-| Commits | b46790f, 2ebe9d4, 454c7b3, 25066ea, 2cf1627, ea99dfd (+ doc reference fix) | 03373e6 | 0e3b3c1, 7558733 |
+| Commits | b46790f, 2ebe9d4, 454c7b3, 25066ea, 2cf1627, ea99dfd (+ doc reference fix); **6.1:** 4c1008d | 03373e6; **6.1:** 70f1b02, 81775da | 0e3b3c1, 7558733; **6.1:** ae2f04e + trial-visibility fix |
 | Contents | Vendored `Nexa.Billing.Client` 1.1.0; guards and capacity checks under a SQL app lock; seats at sign-in; search, AI, email and workflow-execution metering with reconciler; customer billing API; `GET /api/public/pricing`; `BackgroundJobs:Enabled` gate | Vendored client; `DiscoveryAiMeter` (reserve → call → confirm/release, unresolved kept) for every gpt-5-mini call | Settings → Subscription & Billing (8 tabs + Seats), `BillingRestrictionHost`, dynamic pricing section, en/es, Vitest |
 | Build | ✅ `dotnet build` | ✅ `dotnet build` | ✅ `npm run build`; ESLint clean on the changed files (`api.ts` keeps pre-existing `any` errors) |
-| Tests | ✅ 282 passed; 2 pre-existing failures (`AiAgentServiceTests.GetHired_*`, also failing on `develop`); live seat E2E 7/7 (env-gated) | ✅ 20/20 | ✅ vitest 19/19 |
+| Tests | ✅ 292 passed (6.1: `GetHired_*` fixed, the fixtures predated the weak-yield recovery; no test weakened); live seat E2E 7/7 (env-gated) | ✅ 37/37 | ✅ vitest 23/23 |
 | Database | Additive, created at startup if missing: `dbo.ls_licensed_users`, `dbo.ls_billing_usage` (LeadsphereDB). No destructive change | Uses `dbo.ls_billing_usage` (created by Leadsphere-Api) | None |
 | PR readiness | 🟡 Code complete; enforcement `Disabled` by default | 🟡 Code complete | 🟡 Code complete |
 | Intended PR target | `develop` | `develop` | `develop` |
@@ -142,6 +142,7 @@ Canonical branch `feature/nexa-billing-integration` created from `develop` in ea
 | `004-billing-ai-model-pricing-azure.sql` | 1.1 | Azure AI model pricing |
 | `005-billing-admin-console.sql` | 2 | Admin console tables, MRR snapshots |
 | `006-custom-agreement-terms.sql` | 2.1 | Negotiated agreements: items, discounts, price changes |
+| `008-billing-leadsphere-hardening.sql` | 6.1 | Search depth `leadsphere.search.companies.max` (100 / 150 / 200), provider pricing / counters / events, trial policies and trials, the `leadsphere_trial` plan (never public), SerpAPI and CSE verified pricing. Rollback: drop the 5 new tables and delete the new features and plan rows (no customer data is touched) |
 | `007-billing-seed-leadsphere.sql` | 6 | LeadSphere v1 catalog (Starter / Professional / Business, legacy plans kept), features with rollout status, add-ons and AI Boost, internal budgets, gpt-5-mini pricing for `leadsphere-discovery`. Plans and add-ons inserted **unpublished** |
 
 * All scripts are additive and idempotent: no destructive statements.
@@ -236,6 +237,15 @@ Also `BillingEnforcement__Mode` (`Disabled` / `ObserveOnly` / `Enforced`), `Bill
     * LeadSphere has no invitation flow: seats are taken at first sign-in (see `leadsphere-integration.md` §3).
     * `appsettings.Development.json` is tracked in Leadsphere-Api `develop` (pre-existing, not changed); review it for secrets.
 
+14. **Phase 6.1 (2026-12-06), decisions before publishing; see `leadsphere-publication-readiness.md`:**
+    * **External-data budget versus monitors and classic searches.** Not deliverable at high use: the data budget funds ≈ 0.7 / 1.7 / 4.2 daily monitors against 3 / 15 / 50 advertised. Proposed: weekly cadence, fewer monitors, AI-powered search by default.
+    * **Token allowance versus AI budget.** Only 12.2M of 20M and 30.4M of 60M tokens are fundable at the gpt-5-mini rate. Proposed: 2× model weight for research.
+    * **Search packs:** 22 % / 2 % / −16 % margin at worst-case classic depth 200. AI Boost: 31–52 %. All stay unpublished.
+    * **Reasoning effort `low` rejected** by the pre-set benchmark criteria. `OpenAi:ReasoningEffort` stays unset.
+    * **Not executed:** Stripe test-clock E2E for trial conversion and credit-pack purchase/expiry; browser QA of the authenticated LS-Web pages (trial banner, usage, search modal).
+    * **Messenger** has no e-mail category field; LeadSphere system e-mail is attributed through its own sender and log (`ls_system_emails`). Messenger is unchanged.
+    * Items 13 resolved by 6.1: discovery inserts, template re-activation and signal renewal are now capacity-checked under the lock; DALL·E is gated by `ai.images.enabled` (in no plan) and metered per image; provider calls are metered with `data_providers.budget.monthly`; system e-mail is deduplicated and never deducted. The landing trial copy is now backed by the Nexa trial policy.
+
 ## 6. Recommended integration order (PRs into `develop`, after authorization)
 
 1. **Nexa-Api:** schema scripts 001–006, then the billing API. Every other repository depends on its contracts.
@@ -274,3 +284,4 @@ Before integrating, check that all repositories agree on API contracts (`docs/bi
 | 2026-12-05 | 5 NextHire customer Subscription & Billing UI | Nexa-Api, Nexthire-Api, Nexthire-Web | Nexa-Api 33e45f5 + this manifest update; Nexthire-Api ba37d71; Nexthire-Web 55a14eb | Nexthire-Web canonical branch created from `develop` and pushed. Customer billing UI with server previews and webhook-confirmed returns; Nexa: agreement customer view, add-on preview, AI usage without costs, portal fails closed. Stripe test-mode browser E2E passed; all test records removed. LeadSphere not started |
 | 2026-12-05 | 4 Usage metering (AI, messaging, automation) | Nexthire-Api, Nexa-Messenger-Function, Nexa-Document-Function, Nexa-Api (manifest only) | Nexthire-Api 7a084cd, 1bb6ced, 86fcbca, e338e7f, e6b4a88; Messenger 9715807, e29b5dd; Document 721efa1, e385704 | Canonical branches created from `develop` in Messenger and Document. Every AI, email, WhatsApp and workflow-execution path is metered (`docs/billing/usage-metering.md` in Nexthire-Api), with default modes `Disabled`. Phase 3 closure: invitation expiry and NexthireDB-dev validation. Nexa-Web: console verified against real metered data, no change. Not metered: LeadSphere (out of scope); ad images blocked until priced |
 | 2026-12-06 | 6 LeadSphere billing & subscription | Nexa-Api, Leadsphere-Api, Leadsphere-Prospecting, Leadsphere-Web | Nexa-Api a3c5a13, 8271ea3 + docs; Leadsphere-Api b46790f…ea99dfd; Prospecting 03373e6; Leadsphere-Web 0e3b3c1, 7558733 | LeadSphere canonical branches created from `develop` and pushed. Catalog v1 (unpublished), Stripe test prices synced (12/12), enforcement + seats + metering (`Disabled` by default), customer billing UI, dynamic pricing. Enterprise E2E 53/53, live seat E2E 7/7, browser E2E with Stripe test; test records removed. Measured gpt-5-mini cost per search; profitability decision pending. Nexa-Web: no change needed |
+| 2026-12-06 | 6.1 LeadSphere billing hardening & cost optimization | Nexa-Api, Nexa-Web, Leadsphere-Api, Leadsphere-Prospecting, Leadsphere-Web | Nexa-Api 7e90bf7, 5a7e18d + this docs commit; Nexa-Web 1f8f48e; Leadsphere-Api 4c1008d; Prospecting 70f1b02, 81775da; Leadsphere-Web ae2f04e + fix | Script 008 applied to dev only. Search depth, atomic capacity, provider metering (SerpAPI / CSE; Bing retired, no price → blocked), card-less trial with abuse protection, system e-mail log, image gating, admin pages, customer trial / credits / depth UI. Benchmark: `low` rejected. Trial and provider E2E 18/18 (local API + dev DB), test records removed. **Not ready to publish** (`leadsphere-publication-readiness.md`). New config: `BillingEnforcement:Modes:trial`, Prospecting modes `search.companies.max` / `prospects.stored.max` / `data_providers.budget.monthly`, `OpenAi:ReasoningEffort` (unset), `SystemEmail:DedupeSeconds` (60); all Disabled by default |

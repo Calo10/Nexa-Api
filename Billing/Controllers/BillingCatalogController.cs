@@ -41,9 +41,10 @@ public class BillingCatalogController : ControllerBase
             .Where(f => f.IsCustomerVisible && RolloutStatus.IsAdvertised(f.RolloutStatus)).ToList();
         var allPlans = await _catalog.ListPlansAsync(p.Code, ct);
         var plans = allPlans.Where(x => x.IsActive && x.IsPublic && !x.IsCustom).OrderBy(x => x.TierRank).ToList();
-        // Free trial terms (Phase 6.1): only when the product's trial policy is enabled; values come from the (never purchasable) trial plan.
+        // Free trial terms (Phase 6.1): only when the trial policy is enabled AND at least one plan is published (an unpublished product never
+        // advertises its trial); values come from the (never purchasable) trial plan.
         var policy = _trials is null ? null : await _trials.GetPolicyAsync(p.Code, ct);
-        var trialPlan = policy is { IsEnabled: true } ? allPlans.FirstOrDefault(x => x.Key == policy.PlanKey && x.IsActive && !x.IsPublic) : null;
+        var trialPlan = policy is { IsEnabled: true } && plans.Count > 0 ? allPlans.FirstOrDefault(x => x.Key == policy.PlanKey && x.IsActive && !x.IsPublic) : null;
         var prices = await _catalog.ListPlanPricesAsync(plans.Select(x => x.Id), ct);
         var values = await _catalog.GetPlanValuesForPlansAsync(plans.Select(x => x.Id).Concat(trialPlan is null ? [] : [trialPlan.Id]), ct);
         Dictionary<string, object> Entitlements(Guid planId) => features.ToDictionary(
