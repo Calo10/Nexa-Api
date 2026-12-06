@@ -124,6 +124,24 @@ Canonical branch `feature/nexa-billing-integration` created from `develop` in ea
 | PR readiness | 🟡 Code complete; enforcement `Disabled` by default | 🟡 Code complete | 🟡 Code complete |
 | Intended PR target | `develop` | `develop` | `develop` |
 
+### 2.5.1 Phase 6.2 roadmap
+
+| Phase | Scope | Status |
+|---|---|---|
+| 1 / 1.1 | Billing schema, NextHire catalog, AI pricing | done |
+| 2 / 2.1 / 2.2 | Admin console, negotiated agreements, consolidation | done |
+| 3 | NextHire backend enforcement | done |
+| 4 | Usage metering | done |
+| 5 | NextHire customer billing UI | done |
+| 6 | LeadSphere billing integration | done |
+| 6.1 | LeadSphere hardening and cost | done |
+| 6.2 | LeadSphere commercial finalization and acceptance | done technically; publication pending owner decisions (§5 item 15) |
+| 7 | Integration PRs into `develop` (after authorization) | not started |
+| 8 | Deployment dev → QA → production, live Stripe | not started |
+| 9 | Rollout ObserveOnly → Enforced, publication | not started |
+
+SocialMind is excluded from this roadmap.
+
 ### 2.6 Repositories not modified yet
 
 | Repository | Visibility | Default branch | Purpose |
@@ -252,7 +270,7 @@ Also `BillingEnforcement__Mode` (`Disabled` / `ObserveOnly` / `Enforced`), `Bill
     * **Classic search allowance:** 0 on every plan until the owner approves one.
     * **Storage add-on:** feature `storage.bytes.max` is planned; not deliverable yet.
     * **Publication** of plans and add-ons needs explicit owner authorization; rollout modes stay `Disabled` by default.
-    * **Stripe acceptance suite** (`ls62_accept.py`): run 2 passed 45/49 (failures were harness timing, fixed); run 4 hit a harness false positive in the payment script (fixed: payment now confirmed by Stripe session status); **run 5 was in progress when this was written**.
+    * **Stripe acceptance suite** (`ls62_accept.py`): run 2 passed 45/49 (failures were harness timing, fixed); run 4 hit a harness false positive in the payment script (fixed: payment now confirmed by Stripe session status); **run 5: 51/51 passed**, all test records removed. Browser QA records removed; the test portal configuration was deactivated.
     * Two dev-wide `maintenance/run` calls were triggered during testing: they expired only test grants and wrote 1 MRR snapshot row.
     * Margins pass for all plans in the worst reachable case (`leadsphere-profitability.md` §10).
 
