@@ -1,4 +1,4 @@
-# LeadSphere free trial (Phase 6.1)
+# LeadSphere free trial (Phase 6.1, updated 6.2)
 
 ## Terms (configurable in Nexa-Web → Billing → Free trials; plan `leadsphere_trial`, never public, never purchasable)
 
@@ -10,7 +10,7 @@
   * depth 100 companies analyzed per search;
   * 500k AI tokens;
   * 250 stored prospects;
-  * 1 active monitor.
+  * 1 active monitor, checked weekly (`leadsphere.signals.interval_days.min` = 7).
 * **Disabled:** AI agents and anything not in the trial plan.
 * **Internal caps (never shown):** AI $1.25, external data $5.00.
 
@@ -56,6 +56,14 @@
 * internal cost recorded;
 * after the end date access is restricted (`trial_expired`).
 
-**Not run:** Stripe Checkout conversion with test clocks (see the closure report).
+## Phase 6.2 additions
+
+* **Cost:** worst case $2.29 per fully used trial (AI $0.65, weekly monitor $0.24, infrastructure $1.40); $2.59 if every token were research. The $1.25 AI budget covers the whole 500k tokens. No classic search.
+* **Conversion verified in Stripe test mode** (`ls62_accept.py`, marked `it-ls62-*`, cleaned up):
+  * the trial starts without a card; conversion opens Stripe Checkout for Professional;
+  * after payment and **before** the webhook the org is still on the trial (the redirect grants nothing);
+  * after the webhook the org has the Professional matrix, exactly one subscription, and the trial row is `converted`;
+  * replaying the same events creates no duplicate; an unconverted trial never renews.
+* **UI (browser QA):** the banner shows days left and the end date. The billing overview shows the trial as *Trial* with its end date. It no longer shows *Contracted*, *Cancels at period end* or the payment portal (fixed in Leadsphere-Web 68238b6).
 
 **Cost of a fully used trial:** ≈ $6.7 worst case (`leadsphere-profitability.md` §8).

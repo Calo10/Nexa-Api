@@ -217,3 +217,68 @@ Checks, scenario by scenario:
 * **Additional user ($49/mo) and storage 25 GB ($15/mo):** no variable provider cost [estimated > 90 %].
 
 **Not profitability-validated:** search packs and AI Boost. They stay **unpublished** (see `leadsphere-publication-readiness.md`).
+
+## 10. Phase 6.2: approved matrix, actual tokens [measured cost rates, estimated mix]
+
+Method: `prof2.py` (job scratch, factor 1.6 for bounded recovery). Gross margin = (price − direct delivery cost) / price.
+Direct cost = AI provider + monitor data (SerpAPI) + e-mail + infrastructure target. **Card fees, commissions, support, CAC and opex are shown separately and are not in the margin.**
+
+* **Tokens are actual provider tokens, 1:1:** no multipliers, no AI Credits, no per-model rates. Research (gpt-5-mini, ≤ $1.90 / 1M observed) and chat / agents (gpt-4o-mini, ≤ $0.60 / 1M) draw on the same `ai.tokens.monthly` pool.
+* **Monitors are weekly** (`leadsphere.signals.interval_days.min` = 7): ≈ $0.12 per evaluation, ≈ $0.60 per monitor per month.
+* **Classic web search is not part of any plan** (`leadsphere.search.classic.monthly` = 0, rollout planned); AI Market Search is the default mode.
+* **Internal AI budgets** (`leadsphere.ai.budget.monthly`) are sized so the advertised tokens are always deliverable, even if every token were research: 9.5 / 38 / 114 USD. The budget therefore never blocks an advertised allowance.
+
+### 10.1 Plans at 100 % use (all allowances consumed together)
+
+| Plan | Pattern | Direct cost | Monthly margin (≥ 75 %) | Annual margin (≥ 70 %) | Card fee m / y |
+|---|---|---|---|---|---|
+| Starter $79 / $756 | representative | $7.99 | 89.9 % | 87.3 % | $2.59 / $1.85 |
+| Starter | worst reachable | $9.66 | **87.8 %** | **84.7 %** | |
+| Professional $199 / $1,908 | representative | $29.03 | 85.4 % | 81.7 % | $6.07 / $4.64 |
+| Professional | worst reachable | $35.44 | **82.2 %** | **77.7 %** | |
+| Business $499 / $4,788 | representative | $93.74 | 81.2 % | 76.5 % | $14.77 / $11.60 |
+| Business | worst reachable | $112.05 | **77.5 %** | **71.9 %** | |
+
+* **Worst reachable** = every included search at full depth at the highest observed research rate (with 1.6× recovery tokens) and every remaining token at the gpt-4o-mini output price. All thresholds pass.
+* **All tokens on research** (not reachable with plan searches alone: 100 % of searches uses 1.33M / 7.6M / 32M research tokens): Starter 81.7 % / 77.1 %, Professional 74.1 % / 67.6 %, Business 70.2 % / 62.8 %. It becomes reachable only if purchased search packs consume plan tokens; that extra cost is paid by the pack (§10.3). It is a **configuration risk** (e.g. moving chat to a more expensive model), not a pricing gap.
+* Representative usage at 25 / 50 / 75 % is in `prof2_out.md`; margins rise as usage falls.
+
+### 10.2 Free trial
+
+* Worst case: AI $0.65 (all-research $0.95), monitor $0.24, infrastructure $1.40 → **$2.29** per fully used trial ($2.59 all-research).
+* The trial AI budget ($1.25) covers the full 500k tokens even as research. No classic search in the trial.
+
+### 10.3 One-time packs and recurring add-ons (worst case, threshold 60 %)
+
+| Add-on | Price | Direct cost | Margin | Card fee | ≥ 60 % |
+|---|---|---|---|---|---|
+| AI searches 25 / 100 / 300 | $39 / $129 / $349 | $5.06 / $20.24 / $60.72 | 87.0 / 84.3 / 82.6 % | $1.43 / $4.04 / $10.42 | yes |
+| E-mails 5,000 | $19 | $1.25 | 93.4 % | $0.85 | yes |
+| Additional user (monthly) | $49 | $1.00 [est.] | 98.0 % | $1.72 | yes |
+| Storage 25 GB (monthly) | $15 | $1.02 [est.] | 93.2 % | $0.73 | yes |
+| AI Boost 5M / 15M / 50M / 100M, chat / agents | $19 / $49 / $149 / $249 | $3 / $9 / $30 / $60 | 84.2 / 81.6 / 79.9 / 75.9 % | | yes |
+| AI Boost, same, tokens spent on research | | $9.50 / $28.50 / $95 / $190 | **50.0 / 41.8 / 36.2 / 23.7 %** | | **NO** |
+
+* Search-pack cost = the search's research tokens at the deepest plan depth (200) and worst rate. The tokens themselves come from the plan pool; the pack price covers their cost.
+* **AI Boost is not sustainable as approved.** The research case is reachable: the plan tokens are used on chat, then searches draw on purchased Boost tokens. Each Boost grant carries a dedicated provider budget of $2 / 1M (5M → $10 … 100M → $200), so purchased tokens stay deliverable, but at research rates the 60 % target fails. Options for the owner:
+  a. price at the worst rate: ≈ $24 / $71 / $238 / $475;
+  b. keep the prices and reduce tokens: ≈ 4M / 10.3M / 31.4M / 52.4M;
+  c. restrict Boost tokens to chat / agents (research would then need plan tokens or search packs).
+  AI Boost stays **unpublished**.
+
+## 11. Phase 6.2 discovery benchmark (bounded recovery, variant B) [measured]
+
+4 ICPs × 2 runs, gpt-5-mini, default effort; 6.1 prompt kept, recovery of empty batches bounded to one retry.
+
+| | 6.1 default | Variant B (shipped) |
+|---|---|---|
+| Successful batches | 23 / 56 (41 %) | 38 / 56 (68 %) |
+| Companies returned | 341 | 561 |
+| Cost | $0.44 | $0.70 (same cost per company) |
+| Tokens per search | 1.0× | 1.6× (used as the recovery factor in §10) |
+| Duplicates within a run | 0 | 17 (removed by the production name / domain dedup) |
+| Relevance (LLM judge sample) | 41 / 150 (27 %) | 48 / 160 (30 %) |
+
+* Run-to-run variance is high (first-attempt success also rose, 32 vs 23).
+* Per ICP: Fintech Iberia relevance fell (37.5 % vs 56.7 %); HVAC scored 0 % in both (a judge limitation, not a product result).
+* A stricter prompt variant (A) was tried and rejected: 21 of 30 batches came back empty.

@@ -106,6 +106,7 @@ How each call is accounted:
 |---|---|
 | DALL·E images in `MetaAdsService` | The deployment does not exist; not metered, so blocked in Enforced mode until it is priced |
 | SerpAPI / Google CSE / Bing calls (discovery and signal monitors) | Provider cost not metered: no unit price is configured, and the `data_providers.budget.monthly` budget is planned |
+| Classic web search (`search.classic.monthly`) | Separate allowance, 0 on every plan and rollout *planned* (Phase 6.2): no plan includes classic search until the owner approves an allowance |
 | Signal monitoring jobs | SerpAPI only, no AI; not counted as searches |
 | Discovery inserts into `ls_companies` | Not capacity-checked per insert; one run can exceed `prospects.stored.max` by its batch size (then reported over capacity) |
 | Template update that re-activates an email template; signal *renew* | Not capacity-checked |
@@ -182,3 +183,26 @@ Landing pricing:
   * stale entitlements right after a purchase;
   * planned features shown in usage;
   * restriction dialog under page dialogs.
+
+## 9. Phase 6.2: commercial finalization
+
+### Search modes
+* **AI Market Search is the default** for new searches (`SearchModes.ForNewSearch`: an empty mode means AI-powered). Legacy rows without a mode keep the classic meaning.
+* AI searches consume `search.market.monthly` (plus purchased search packs). Classic searches consume `search.classic.monthly`, which no plan includes (0, planned). Both stop at the plan's search depth.
+* The new-search modal shows: AI searches left plus purchased packs, depth, AI token balance (included + purchased) and remaining prospects capacity. When Classic is chosen it says: *Classic web search is not included in your plan*.
+
+### Monitoring frequency
+* `leadsphere.signals.interval_days.min` = 7 on Starter / Professional / Business / trial (weekly). Enterprise can negotiate a smaller value (e.g. 1 = daily).
+* Prospecting skips monitors that are not due (12 h tolerance). An early manual evaluation is refused only in **Enforced**; in ObserveOnly it is allowed and logged.
+* `GET /api/signals/monitoring` returns the interval, whether it is enforced, and the mode. The Signals page shows *N of M active monitors · Checked weekly* and a *Next check* column.
+
+### AI tokens (terminology)
+* Customer UI: *AI tokens*, *Included / Consumed / Remaining / Purchased tokens*, *AI Boost*. Actual provider tokens, 1:1.
+* The term *AI credits* was removed from Leadsphere-Web (QA fix 68238b6). NextHire accounting is unchanged.
+
+### Consumption order
+* Included allowance first, then purchased grants by earliest expiry (`UsageLedger.ConsumeAsync`: `expires_at`, then `granted_at`).
+* One-time packs last 12 months (validity is read from the add-on at grant time). Search packs grant AI searches only: no depth and no tokens.
+
+### Acceptance (Stripe test mode)
+See `leadsphere-publication-readiness.md` §Acceptance for the test-clock suite results and the browser QA.
