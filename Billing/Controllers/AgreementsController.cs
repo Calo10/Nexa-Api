@@ -21,7 +21,9 @@ public sealed record AgreementBody(
     [Required] string ProductCode, [Required, MaxLength(200)] string Name, string? BasePlanKey, Dictionary<string, JsonElement>? Entitlements, string? Interval,
     string? Currency, string? BillingMode, DateTimeOffset? ContractStartsAt, DateTimeOffset? ContractEndsAt, int DaysUntilDue, string? BillingEmail,
     [Required] List<AgreementItemBody> Items, List<AgreementDiscountBody>? Discounts, List<AgreementPriceChangeBody>? PriceChanges, string? Reason,
-    DateTimeOffset? PreviewStartsAt);
+    DateTimeOffset? PreviewStartsAt, List<string>? AcknowledgedEntitlements = null);
+
+public sealed record EntitlementPreviewBody([Required] string ProductCode, string? BasePlanKey, Dictionary<string, JsonElement>? Entitlements);
 
 public sealed record AgreementLinkRequestBody(string? BillingEmail, string? Reason);
 
@@ -55,7 +57,7 @@ public class AgreementsController : ControllerBase
         (b.Discounts ?? new()).Select(d => new AgreementDiscountInput(d.Key?.Trim() ?? "", d.Type?.Trim() ?? "", d.AmountOffMinor, d.PercentOff, d.Duration?.Trim() ?? "",
             d.Cycles, d.Start, d.StartsAt, d.Description)).ToList(),
         (b.PriceChanges ?? new()).Select(c => new AgreementPriceChangeInput(c.Key?.Trim() ?? "", c.EffectiveAt, (c.Items ?? new()).Select(Item).ToList())).ToList(),
-        b.Reason ?? "");
+        b.Reason ?? "", b.AcknowledgedEntitlements);
 
     [Authorize(Policy = BillingPolicies.SubscriptionsRead)]
     [HttpGet("agreements")]
@@ -66,6 +68,16 @@ public class AgreementsController : ControllerBase
     [Authorize(Policy = BillingPolicies.SubscriptionsRead)]
     [HttpPost("agreements/preview")]
     public IActionResult Preview([FromBody] AgreementBody body) => Ok(_agreements.Preview(ToRequest(body), body.PreviewStartsAt));
+
+    /// <summary>
+    /// Effective entitlements of a prospective agreement as the real resolver computes them: granted / unlimited / explicitly disabled / explicitly 0 /
+    /// unspecified, with the capabilities that need acknowledgement before activation. Stores nothing.
+    /// </summary>
+    [Authorize(Policy = BillingPolicies.SubscriptionsRead)]
+    [HttpPost("agreements/entitlement-preview")]
+    public async Task<IActionResult> EntitlementPreview([FromBody] EntitlementPreviewBody body, CancellationToken ct) =>
+        Ok(await _agreements.PreviewEntitlementsAsync(body.ProductCode, body.BasePlanKey,
+            (body.Entitlements ?? new()).ToDictionary(kv => kv.Key, kv => kv.Value.GetRawText()), ct));
 
     [Authorize(Policy = BillingPolicies.CustomAgreementsManage)]
     [HttpPost("organizations/{orgId:guid}/agreements")]

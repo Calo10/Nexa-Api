@@ -214,6 +214,28 @@ public partial class BillingAdminService
     /// Creates the private plan of a custom agreement (is_custom, custom_org_id): entitlements from the base plan plus the negotiated values,
     /// and its first price version (<paramref name="req"/>.AmountMinor). Audited as billing.custom_plan_created. Nothing is sent to Stripe.
     /// </summary>
+    /// <summary>
+    /// The one place that decides what a negotiated plan contains: base plan values, overlaid with the validated negotiated values.
+    /// Used by plan creation and by the agreement entitlement preview, so what the console shows is what gets stored.
+    /// </summary>
+    public async Task<(Dictionary<string, string> Values, int TierRank, Dictionary<string, string> BaseValues, Dictionary<string, string> Negotiated)>
+        BuildCustomEntitlementsAsync(string product, string? basePlanKey, Dictionary<string, string>? negotiated, CancellationToken ct)
+    {
+        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var baseValues = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var tierRank = 0;
+        if (basePlanKey is not null)
+        {
+            var basePlan = await _catalog.GetPlanByKeyAsync(basePlanKey, ct);
+            if (basePlan is null || basePlan.ProductKey != product) throw BillingException.NotFound("Base plan not found for this product.");
+            foreach (var kv in await _catalog.GetPlanValuesAsync(basePlan.Id, ct)) { values[kv.Key] = kv.Value; baseValues[kv.Key] = kv.Value; }
+            tierRank = basePlan.TierRank;
+        }
+        var validated = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in await ValidateEntitlementsAsync(product, negotiated ?? new(), ct)) { values[kv.Key] = kv.Value; validated[kv.Key] = kv.Value; }
+        return (values, tierRank, baseValues, validated);
+    }
+
     public async Task<(OrganizationRow Org, string Product, string PlanKey, Guid PlanId, PlanPriceRow Price)> CreateCustomPlanAsync(Guid orgId,
         CustomSubscriptionRequest req, string actor, CancellationToken ct, string? planKey = null)
     {
@@ -227,17 +249,8 @@ public partial class BillingAdminService
         var product = req.ProductCode.ToLowerInvariant();
         if (await _catalog.GetProductAsync(product, ct) is null) throw BillingException.NotFound($"Product '{product}' not found.");
 
-        // Entitlements: start from the base plan (if any), then apply the negotiated values.
-        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var tierRank = 0;
-        if (req.BasePlanKey is not null)
-        {
-            var basePlan = await _catalog.GetPlanByKeyAsync(req.BasePlanKey, ct);
-            if (basePlan is null || basePlan.ProductKey != product) throw BillingException.NotFound("Base plan not found for this product.");
-            foreach (var kv in await _catalog.GetPlanValuesAsync(basePlan.Id, ct)) values[kv.Key] = kv.Value;
-            tierRank = basePlan.TierRank;
-        }
-        foreach (var kv in await ValidateEntitlementsAsync(product, req.Entitlements ?? new(), ct)) values[kv.Key] = kv.Value;
+        // Entitlements: start from the base plan (if any), then apply the negotiated values (the same rules the agreement preview shows).
+        var (values, tierRank, _, _) = await BuildCustomEntitlementsAsync(product, req.BasePlanKey, req.Entitlements, ct);
 
         var key = planKey ?? $"custom_{product}_{orgId.ToString("N")[..8]}_{_clock.GetUtcNow():yyyyMMddHHmmss}";
         var planId = await _catalog.CreatePlanAsync(product, key, req.Name, $"Custom agreement for {org.Name}", false, true, orgId, tierRank, 0,

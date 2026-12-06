@@ -38,7 +38,9 @@ public sealed record AgreementRequest(
     List<AgreementItemInput> Items,
     List<AgreementDiscountInput> Discounts,
     List<AgreementPriceChangeInput> PriceChanges,
-    string Reason);
+    string Reason,
+    /// <summary>Short keys of unspecified-but-advertised capabilities the administrator knowingly leaves off / at 0 (Phase 7.1).</summary>
+    IReadOnlyList<string>? AcknowledgedEntitlements = null);
 
 /// <summary>
 /// Negotiated Enterprise agreements: several recurring line items, discounts (fixed / percentage; once, N cycles or forever; from the first paid
@@ -113,6 +115,67 @@ public class AgreementService
         return AgreementMath.Project(terms, startsAt ?? Now);
     }
 
+    /// <summary>
+    /// What the negotiated plan would grant, feature by feature, resolved by the real entitlement resolver on the same values plan creation stores.
+    /// Distinguishes a capability that is explicitly disabled / zero from one the agreement never mentions (which resolves to off / 0).
+    /// </summary>
+    public async Task<AgreementEntitlementPreview> PreviewEntitlementsAsync(string productCode, string? basePlanKey, Dictionary<string, string>? negotiated, CancellationToken ct)
+    {
+        var product = (productCode ?? "").Trim().ToLowerInvariant();
+        if (await _catalog.GetProductAsync(product, ct) is null) throw BillingException.NotFound($"Product '{product}' not found.");
+        var (values, _, baseValues, validated) = await _admin.BuildCustomEntitlementsAsync(product, string.IsNullOrWhiteSpace(basePlanKey) ? null : basePlanKey.Trim(), negotiated, ct);
+
+        var features = (await _catalog.ListFeaturesAsync(product, ct))
+            .Select(f => new FeatureDefinition(f.Key, f.ProductKey ?? product, f.ValueType ?? FeatureValueType.Boolean, f.Unit, f.ResetPeriod,
+                f.RolloutStatus ?? RolloutStatus.Available, f.IsCustomerVisible, f.DisplayName, f.Category))
+            .ToList();
+        return BuildEntitlementPreview(product, basePlanKey, features, values, baseValues, validated, Now);
+    }
+
+    /// <summary>Pure classification of every feature (no I/O), on top of the real resolver.</summary>
+    public static AgreementEntitlementPreview BuildEntitlementPreview(string product, string? basePlanKey, IReadOnlyList<FeatureDefinition> features,
+        IReadOnlyDictionary<string, string> values, IReadOnlyDictionary<string, string> baseValues, IReadOnlyDictionary<string, string> negotiated, DateTimeOffset now)
+    {
+        var planValues = values.ToDictionary(kv => kv.Key, kv => EntitlementValue.Parse(kv.Value), StringComparer.OrdinalIgnoreCase);
+        var resolved = EntitlementResolver.Resolve(new EntitlementInputs(Guid.Empty, product, "active", null, null, null, new AccessDecision(AccessLevel.Full, "preview"), null,
+            features, planValues, Array.Empty<AddonContribution>(), Array.Empty<OverrideValue>(), new Dictionary<string, UsageSnapshot>(), new Dictionary<string, long>()), now);
+
+        var rows = new List<EntitlementPreviewRow>();
+        foreach (var f in features.OrderBy(x => x.Category).ThenBy(x => x.Key))
+        {
+            var shortKey = FeatureKeys.Short(product, f.Key);
+            var eff = resolved.Get(shortKey)!;
+            var specified = planValues.ContainsKey(f.Key);
+            var origin = negotiated.ContainsKey(f.Key) ? "negotiated" : baseValues.ContainsKey(f.Key) ? "base_plan" : "unspecified";
+            var isBool = f.ValueType == FeatureValueType.Boolean;
+            var state = !specified ? "unspecified"
+                : isBool ? (eff.Enabled ? "granted" : "disabled")
+                : eff.Unlimited ? "unlimited" : (eff.Limit ?? 0m) > 0 ? "granted" : "zero";
+            var material = !specified && RolloutStatus.IsAdvertised(f.RolloutStatus);
+            rows.Add(new EntitlementPreviewRow(shortKey, f.Key, f.DisplayName, f.Category, f.ValueType, f.RolloutStatus, f.IsCustomerVisible, origin, state,
+                eff.Enabled, eff.Limit, f.Unit, f.ResetPeriod, material));
+        }
+        var summary = new EntitlementPreviewSummary(rows.Count, rows.Count(r => r.State == "granted"), rows.Count(r => r.State == "unlimited"),
+            rows.Count(r => r.State == "disabled"), rows.Count(r => r.State == "zero"), rows.Count(r => r.State == "unspecified"),
+            rows.Count(r => r.Material), rows.Count(r => !RolloutStatus.IsAdvertised(r.RolloutStatus)));
+        return new AgreementEntitlementPreview(product, string.IsNullOrWhiteSpace(basePlanKey) ? null : basePlanKey.Trim(), rows, summary,
+            rows.Where(r => r.Material).Select(r => r.Key).ToList());
+    }
+
+    /// <summary>Server-side gate: activating an agreement that leaves advertised capabilities unspecified requires acknowledging each of them.</summary>
+    private async Task RequireAcknowledgedEntitlementsAsync(AgreementRequest request, IReadOnlyCollection<string>? acknowledged, CancellationToken ct)
+    {
+        var preview = await PreviewEntitlementsAsync(request.ProductCode, request.BasePlanKey, request.Entitlements, ct);
+        if (preview.RequiresAcknowledgement.Count == 0) return;
+        var have = (acknowledged ?? Array.Empty<string>()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var missing = preview.RequiresAcknowledgement.Where(k => !have.Contains(k)).ToList();
+        if (missing.Count == 0) return;
+        throw new BillingException(409, "entitlements_incomplete",
+            $"The agreement does not define {missing.Count} capabilities customers use today; they would be off or 0 after activation. " +
+            "Define them, choose a base plan, or acknowledge each one explicitly: " + string.Join(", ", missing.Take(12)) + (missing.Count > 12 ? ", …" : ""),
+            new { missing });
+    }
+
     // ================================================================== create / resume
     public async Task<object> CreateAsync(Guid orgId, AgreementRequest request, string idempotencyKey, string actor, CancellationToken ct)
     {
@@ -133,6 +196,8 @@ public class AgreementService
 
         var org = await _orgs.GetOrganizationAsync(orgId, ct) ?? throw BillingException.NotFound("Organization not found.");
         if (org.DeletedAt is not null) throw BillingException.Conflict("The organization is deleted.", "organization_deleted");
+        // Phase 7.1: never activate silently an incomplete set of entitlements (existing agreements and replays are not re-evaluated).
+        await RequireAcknowledgedEntitlementsAsync(request, request.AcknowledgedEntitlements, ct);
         var product = request.ProductCode.Trim().ToLowerInvariant();
         if (await _catalog.GetProductAsync(product, ct) is null) throw BillingException.NotFound($"Product '{product}' not found.");
         foreach (var addonItem in terms.Items.Concat(terms.PriceChanges.SelectMany(c => c.Items)).Where(i => i.AddonCode is not null))
