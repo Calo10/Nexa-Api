@@ -45,7 +45,7 @@ public class UsageService
         if (feature.RolloutStatus == RolloutStatus.Disabled)
             throw new BillingException(403, "feature_disabled", $"Feature '{shortKey}' is disabled.");
 
-        var creditType = CreditTypes.ForFeature(shortKey);
+        var creditType = CreditTypes.ForFeature(shortKey, ctx.ProductCode);
         if (!feature.Enabled && creditType is null)
             throw new BillingException(403, "feature_not_included", $"Feature '{shortKey}' is not included in the current plan.");
 

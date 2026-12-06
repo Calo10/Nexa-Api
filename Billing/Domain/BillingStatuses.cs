@@ -65,9 +65,23 @@ public static class BillingInterval
 public static class CreditTypes
 {
     public const string AiTokens = "ai_tokens";
+    public const string MarketSearches = "market_searches";
+    public const string OutboundEmails = "outbound_emails";
 
-    /// <summary>Consumption feature whose overflow can be paid with a credit type.</summary>
-    public static string? ForFeature(string shortKey) => shortKey == FeatureKeys.AiTokensMonthly ? AiTokens : null;
+    /// <summary>
+    /// Consumption feature whose overflow can be paid with a credit type. AI tokens apply to every product. Market-search and
+    /// outbound-email credits are LeadSphere-only, and only exist once an add-on of that credit type is active and purchased
+    /// (the LeadSphere packages are inactive until their expiration and consumption policy is approved).
+    /// </summary>
+    public static string? ForFeature(string shortKey, string? product = null) => shortKey switch
+    {
+        FeatureKeys.AiTokensMonthly => AiTokens,
+        "search.market.monthly" when IsLeadSphere(product) => MarketSearches,
+        "messaging.email.monthly" when IsLeadSphere(product) => OutboundEmails,
+        _ => null,
+    };
+
+    private static bool IsLeadSphere(string? product) => string.Equals(product, "leadsphere", StringComparison.OrdinalIgnoreCase);
 }
 
 public static class FeatureKeys
