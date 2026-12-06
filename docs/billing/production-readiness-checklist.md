@@ -5,6 +5,16 @@
 * Production (Phase 9.1) needs the blockers in §1 closed.
 * Publication (Phase 9.3) additionally needs the owner decisions in §2.
 
+## 0. Three separate readiness verdicts (Phase 7.1 §22)
+
+| Dimension | Verdict (2026-12-06) | Meaning |
+|---|---|---|
+| **Technical readiness for the PRs (Phase 8)** | ✅ **Ready** | Code complete in every repository, regression suites green, Stripe test-mode delivery verified, no known functional blocker. Remaining items in §1 are deployment prerequisites, not reasons to hold the PRs |
+| **Commercial readiness (publication, Phase 9.3)** | ❌ **Not ready** | Owner decisions open: C1 (Professional and Business subscription margin), C6 (NextHire), C7 (existing customers); nothing is published |
+| **Enforcement readiness (Phase 9.3 Enforced)** | ❌ **Not ready** | Needs production deployment (9.1), at least 14 days of ObserveOnly data (9.2), the exit criteria of `observe-only-monitoring-plan.md` §4 and the production inventory (T9). Default mode stays **Disabled** |
+
+A green technical verdict does **not** imply that anything may be published or enforced.
+
 Legend: ✅ done and verified in Phase 7 · 🟡 done, with a caveat · ❌ open blocker · ⏸ owner decision.
 
 ## 1. Technical blockers before Phase 9.1 (deployment)
@@ -21,14 +31,18 @@ Legend: ✅ done and verified in Phase 7 · 🟡 done, with a caveat · ❌ open
 | T8 | Public repositories with billing code (Nexa-Api, Nexthire-Api, Nexthire-Web, Leadsphere-Prospecting) | ⏸ | manifest §5 item 2 |
 | T9 | Production inventory of existing organizations (read-only dry run) | ❌ not authorized yet | `existing-customer-migration-plan.md` |
 | T10 | Shared client versions identical (1.2.0 everywhere) | ✅ | `coordinated-pr-plan.md` §2 |
-| T11 | Regression suites green in every repository | ✅ | `phase-7-integration-report.md` §13 |
+| T11 | Regression suites green in every repository | ✅ (re-run in Phase 7.1) | `phase-7-integration-report.md` §19 |
+| T12 | Research accounting bypass closed (create → test → delete); config checks never consume a search | ✅ | `leadsphere-ai-execution-inventory.md` |
+| T13 | Transient SQL failures in NexaAdminApi retried (bounded, reads only) | ✅ | report §15 |
+| T14 | Genuine Stripe test-mode webhook delivery through the Stripe CLI | ✅ (CLI forwarding of real events; direct public-endpoint delivery still only verified in Phase 1) | report §16 |
+| T15 | Enterprise entitlement preview from the backend resolver and server-side acknowledgement | ✅ | report §11 |
 
 ## 2. Commercial decisions before Phase 9.3 (publication)
 
 | # | Item | Status |
 |---|---|---|
-| C1 | **LeadSphere Professional / Business residual margin conflict** in the "all tokens on research" pattern, reachable only through repeated search pretests. Professional: 74.1 % monthly (needs 75 %, short $1.80) and 67.6 % annual (needs 70 %, short $3.85). Business: 70.2 % / 62.8 % (short $23.75 / $28.80). Plans stay **unpublished** until the owner picks an alternative (`leadsphere-profitability.md` §12) | ⏸ |
-| C2 | AI Boost 50M / 100M: 59.84 % / 59.92 % at the $2.00 per 1M **ceiling** rate (60 % target, short $0.40 each). At the measured $1.90 they pass (61.85 % / 61.92 %) | ⏸ confirm the measured rate is the reference |
+| C1 | **LeadSphere Professional / Business: subscription-only margin on the extreme path** (all tokens on research funded by search packs). Professional 74.1 % monthly (needs 75 %, short $1.72; minimum price $205.87) and 67.6 % annual (needs 70 %, short $3.77; $171.56 per month). Business 70.2 % / 62.8 % (short $23.72 / $28.77; $593.87 / $494.89). The *combination* with the packs passes in all 4,032 scenarios. Professional and Business stay **unpublished** until the owner picks: raise the price, lower the token allowance (≈ 19.1M / 18.0M Professional, 47.5M / 44.8M Business), or accept (`leadsphere-profitability.md` §13) | ⏸ |
+| C2 | AI Boost final prices $25 / $79 / $259 / $519: 60.0 % / 62.0 % / 61.4 % / 61.5 % at the $2.00 per 1M ceiling rate, so no shortfall. The 5M pack is exactly at 60 % and is the first to fall below if the reference cost rises | ✅ resolved by the approved prices (still unpublished) |
 | C3 | Starter, AI Boost 5M / 15M, search packs, e-mails 5,000, additional user: pass every threshold | ✅ ready, publication not authorized |
 | C4 | Storage 25 GB: unpublished, not purchasable; publishing is blocked by the API while its feature is planned | ✅ (stays unavailable) |
 | C5 | Classic search: 0 / 0 / 0, not advertised | ✅ |

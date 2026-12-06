@@ -1,5 +1,7 @@
 # Phase 7: cross-product integration and regression testing (report)
 
+> **Phase 7.1 (final release blockers and acceptance) is §19 of this report.** Where §19 differs from earlier sections (AI Boost prices, research accounting, evidence classes), §19 wins.
+
 **Date:** 2026-12-06. **Branch:** `feature/nexa-billing-integration` in every affected repository.
 
 **Did not happen in Phase 7:**
@@ -318,3 +320,69 @@ Final sweep after all Phase 7 runs (2026-12-06):
 * `observe-only-monitoring-plan.md`
 * `coordinated-pr-plan.md`
 * Updated: `integration-manifest.md`, `leadsphere-profitability.md` §12, `leadsphere-publication-readiness.md`
+
+## 19. Phase 7.1: final release blockers and acceptance (2026-12-06)
+
+**Did not happen:** no PR, merge, deployment or production migration; no Stripe live mode; nothing published (catalog `is_public` back to 0 plans and 0 add-ons for LeadSphere); EX2 and every real agreement untouched; production enforcement not enabled; SocialMind excluded.
+
+### 19.1 Research accounting bypass (§4–7)
+* **Cause.** Pre-tests and runs could be repeated through create → test → delete loops, because the search unit was tied to the search record and deleting it released the unit.
+* **Fix (Leadsphere-Api `e2b08c6`).** `SearchService.QueueDiscoveryAsync` is the single entry point: atomic claim, reserve before work, `MarkSubmittedAsync`, reconciler. Deleting a search that started settles it and never refunds.
+* **Configuration check.** `POST api/searches/validate-config` uses gpt-4o-mini, bills actual tokens and never consumes a search (allowed models, output cap, input cap, hourly quota, concurrency caps). The UI labels the result "not research" and explains the cost.
+* **Evidence.** Six new accounting tests (loop, cap, recreate, concurrent, race, cross-tenant); Leadsphere-Api 325/325. Browser run with the real model: 4 checks, 2,128 billable tokens, 0 searches.
+* **Inventory.** `leadsphere-ai-execution-inventory.md` lists all 11 AI execution paths with model, metering, entitlement, search consumption and reservation.
+* **Default.** Rollout mode stays `Disabled`.
+
+### 19.2 AI Boost prices and financials (§8–10)
+* **Prices (script 011, version 3, LeadSphere only):** $25 / $79 / $259 / $519 for 5M / 15M / 50M / 100M tokens. Reference cost $2.00 per 1M tokens. Boost margins: **60.0 / 62.0 / 61.4 / 61.5 %** at 25 / 50 / 75 / 100 % utilization (token-only margin does not change with utilization; the plan combinations do, see `leadsphere-profitability.md` §13).
+* **Caveat:** the 5M pack sits exactly at the 60 % floor. Any rate above $2.00 per 1M tokens takes it under.
+* **Subscriptions judged on their own:** Starter passes. Professional misses at the extreme path (74.1 % monthly, 67.6 % annual) and Business too (70.2 % / 62.8 %). Minimum prices are $205.87 / $171.56 per month and $593.87 / $494.89 per month. The alternative is fewer tokens (≈ 19.1M / 18.0M and 47.5M / 44.8M). **Owner decision, nothing changed.**
+* **Combined view (plans plus add-ons across 4,032 combinations): 0 failing.** Configuration checks cost at most $28.51 per month at the hourly cap.
+
+### 19.3 Enterprise entitlement preview and acknowledgement (§11)
+* New backend endpoint `POST v1/admin/billing/agreements/entitlement-preview` (the same `EntitlementResolver` the products use). The wizard shows states (negotiated, plan, unlimited, explicit zero, disabled, undefined) with no raw keys.
+* **Server-side gate:** creating an agreement without acknowledging every material undefined capability answers 409 `entitlements_incomplete`; a partial acknowledgement is refused; nothing is persisted on refusal. The UI is a convenience, not the control.
+* **Defect found by browser QA:** undefined capacity inputs rendered "0", so an explicit zero could not be told apart or typed. Fixed (blank placeholder, null when empty).
+* Evidence: Nexa-Api tests; wizard browser 36/36; Enterprise regression NextHire 61/61 and LeadSphere 63/63 including the synthetic $22,000 first-year case.
+
+### 19.4 SQL retry in NexaAdminApi (§12)
+* Reads only (26 repository methods) through `IDbConnectionFactory.ReadAsync<T>`: 3 attempts, exponential backoff with equal jitter, `ClearPool` between attempts, cancellation always wins, writes never retried. Configurable (`SqlResilience__*`), logged.
+* New `server.Tests` (12 tests, SqlException built by reflection). A real transient transport error (error 35) was seen again in the dev database during this phase's QA setup, in a Nexa-Api path, which is why the bounded retry matters.
+
+### 19.5 NextHire (§13, §14)
+* `/api/org/users/me`: 403 `nexthire_membership_required` (state `no_nexthire_membership`) instead of 404; no membership is created; the web app treats it as a state. Nexthire-Api 485/485; real-session browser 60/60.
+* Settings mobile overflow (37 px at 390 px, Spanish): fixed in `SettingsPage` and the branding file input. Before: 37 / 45 / 107 / 52 px at four widths. After: 0 px at 320, 375, 390, 768 and 1366, en/es.
+* Not changed: the pre-existing React duplicate-key warning in the branding palette.
+
+### 19.6 Leadsphere-Web ESLint (§15)
+16 errors fixed without disabling rules. 0 errors remain; 32 pre-existing warnings remain, so `--max-warnings 0` still fails.
+
+### 19.7 Stripe webhook delivery (§16): evidence classes
+| Class | What it proves here | Not proved |
+|---|---|---|
+| **CLI** (real Stripe test-mode events, delivered by Stripe to the Stripe CLI and forwarded with Stripe's own signature to the local webhook path) | `p71_webhook_delivery.py` **21/21**: checkout, subscription, invoice, AI Boost M v3 ($79, 15M tokens) grant after the webhook, search pack 25, refund revokes the grant, payment failed → past_due, cancellation, no failed or pending events | Delivery to a public endpoint |
+| **MF** (locally signed replay of a stored event) | Duplicate replay processed once; wrong secret rejected; altered payload rejected | Stripe's own delivery |
+| **WD** (public endpoint) | Not run in Phase 7.1 (no public endpoint for the local API); verified in Phase 1 against the dev App Service | |
+
+* All events carried `api_version` 2018-02-06 (the account default) while the SDK is pinned to 2025-12-15.clover; Nexa re-reads Stripe state, and all events processed. Production must pin the endpoint version (monitoring plan §6).
+* Credits are granted only after the webhook, never on a browser redirect.
+
+### 19.8 Publication guard (§17)
+`p71_publish_guard.py` **16/16** with synthetic marked rows only: planned feature, globally disabled feature, storage-like unimplemented capacity, no active price, unconfirmed provisional price → 409 with specific codes; stays unpublished; a complete priced add-on can be published (the guard is specific) and unpublished again; refused attempts leave no "published" audit entry. The guard now also covers `disabled` features (`cfde6ee`). Plans have no equivalent guard on purpose: real plans legitimately include planned features that are not advertised.
+
+### 19.9 Browser QA (§19) and regression (§18)
+See `cross-product-acceptance-matrix.md` §10. Summary: LS-Web 60/60, NH-Web 60/60, Nexa console 61/61, wizard 36/36, p7_xprod 68/68, ls7_accept 52/52, p7_modes 6/6; every unit suite green. Two console layout defects were found and fixed (overview bar list 4 px; AI usage table 163 px).
+
+**Harness defects found during QA (not product defects):** wrong column names in first delivery runs; the NextHire Enterprise revenue check counts the whole dev database, so it must run alone (61/61 isolated); the QA trial setup needs a verified e-mail on the synthetic user; the local worktree key for Azure OpenAI was rejected (401), so QA used the main checkout's local key via environment variables (never printed or committed).
+
+### 19.10 Test data and cleanup (§20, §21)
+Script 011 is additive and idempotent, applied to dev only. Every run used marked records and its own cleanup script; final check: 0 organizations, users, billing customers; 0 public LeadSphere plans and add-ons; publication window closed; Stripe test clocks deleted.
+
+### 19.11 Readiness (§22), evaluated separately
+| Dimension | Verdict | Why |
+|---|---|---|
+| **Technical** | ✅ Ready for coordinated PRs once the owner authorizes Phase 8 | Blockers T1–T15 closed; all suites green; evidence classes labelled |
+| **Commercial** | ❌ Not ready | Professional and Business miss the 60 % floor on the extreme path; the 5M Boost sits exactly at 60 %; nothing is published and publication needs explicit owner authorization |
+| **Enforcement** | ❌ Not ready | Enforced mode needs ObserveOnly evidence in production (≥ 14 days), the existing-customer migration dry run, a production webhook endpoint with a pinned API version, and live-mode Stripe setup |
+
+**Next step (not started):** Phase 8, coordinated PRs, only after explicit product owner authorization.

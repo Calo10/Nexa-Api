@@ -1,4 +1,10 @@
-# LeadSphere publication readiness (updated in Phase 7)
+# LeadSphere publication readiness (updated in Phase 7.1)
+
+**Phase 7.1 update (2026-12-06).**
+* AI Boost final prices are **$25 / $79 / $259 / $519** (script 011, versioned, Stripe test prices created). They clear 60% at the $2.00 per 1M ceiling (60.0 / 62.0 / 61.4 / 61.5%).
+* The research accounting bypass (create, test, delete) is closed; configuration checks use tokens, never a search.
+* Professional and Business remain held: judged as subscriptions on their own, the extreme path (all tokens on research, funded with search packs) misses the margin: Professional 74.1 / 67.6%, Business 70.2 / 62.8% (`leadsphere-profitability.md` §13).
+* **Still nothing published.** Rows below keep their Phase 7 text; where they differ, this paragraph wins.
 
 **Verdict: nothing is published.**
 * Publication is not authorized, and Professional / Business have an open margin conflict (owner decision).
@@ -15,22 +21,22 @@
 | Plan | Price m / y | Worst reachable m / y (≥ 75 / 70 %) | All tokens on research m / y | Ready |
 |---|---|---|---|---|
 | Starter | $79 / $756 | 87.8 % / 84.7 % | 81.7 % / 77.1 % | ✅ pending authorization |
-| Professional | $199 / $1,908 | 82.2 % / 77.7 % | **74.1 % / 67.6 %** (short $1.80 / $3.85) | ⏸ residual conflict (`leadsphere-profitability.md` §12.3) |
-| Business | $499 / $4,788 | 77.5 % / 71.9 % | **70.2 % / 62.8 %** (short $23.75 / $28.80) | ⏸ residual conflict |
+| Professional | $199 / $1,908 | 82.2 % / 77.7 % | **74.1 % / 67.6 %** (short $1.72 / $3.77; minimum $205.87 / $171.56 per month) | ⏸ owner decision (`leadsphere-profitability.md` §13.2) |
+| Business | $499 / $4,788 | 77.5 % / 71.9 % | **70.2 % / 62.8 %** (short $23.72 / $28.77; minimum $593.87 / $494.89 per month) | ⏸ owner decision |
 | Enterprise | custom | negotiated | negotiated | ✅ sales-led; regression passed in Phase 7 |
 | Free trial | $0, 14 days | cost $2.29 worst | — | ✅ |
 
 **Why Professional and Business are held:**
 * The all-research pattern used to be reachable without paying more, through unlimited search pretests. That was fixed in Leadsphere-Api 5f514c7: one pretest per search.
-* It is still reachable through scripted create → pretest → delete loops.
-* Options: (a) cap pretests per month, (b) make a pretest consume a search, (c) run pretests on gpt-4o-mini, (d) reprice. The owner decides; nothing was changed.
+* Create → pretest → delete loops are **closed in Phase 7.1**: a pre-test consumes a search, deleting never refunds, and configuration checks run on gpt-4o-mini without a search.
+* What remains is the extreme path described in `leadsphere-profitability.md` §13.2 (all tokens on research, funded by purchased search packs). Options: raise the price to the minimum above, lower the token allowance (≈ 19.1M Professional, 47.5M Business), or accept. The owner decides; nothing was changed.
 
 ## Add-ons (all unpublished)
 
 | Add-on | Price | Margin (≥ 60 %) | Customer restrictions shown | Ready |
 |---|---|---|---|---|
-| AI Boost 5M / 15M | $25 / $75 | 62.0 % research, 88 % chat | tokens 1:1, valid 12 months from payment, any permitted AI operation, organization and product specific | ✅ pending authorization |
-| AI Boost 50M / 100M | $249 / $499 | 61.85 / 61.92 % at the measured rate; 59.84 / 59.92 % at the $2.00 ceiling (short $0.40 each) | idem | ⏸ owner confirms the reference rate |
+| AI Boost 5M / 15M | **$25 / $79** | 60.0 / 62.0 % at the $2.00 ceiling; 88 % chat | tokens 1:1, valid 12 months from payment, any permitted AI operation, organization and product specific | ✅ pending authorization |
+| AI Boost 50M / 100M | **$259 / $519** | 61.4 / 61.5 % at the $2.00 ceiling | idem | ✅ pending authorization (shortfall of Phase 7 resolved by the new prices) |
 | AI searches 25 / 100 / 300 (12 months) | $39 / $129 / $349 | 87.0 / 84.3 / 82.6 % | "uses AI tokens from your balance; no extra tokens, depth, classic search or prospect capacity" (en / es) | ✅ pending authorization |
 | E-mails 5,000 (12 months) | $19 | 93.4 % | — | ✅ pending authorization |
 | Additional user | $49/mo | 98.0 % [est.] | — | ✅ pending authorization |

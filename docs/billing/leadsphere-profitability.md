@@ -356,3 +356,52 @@ Starter passes even with all tokens on research.
 * Search packs never add tokens. A purchase can exceed the searches the token balance can run, for example Starter with a 300 pack and no Boost can run only 93 searches. The customer UI and the catalog description state this restriction in English and Spanish.
 * E-mails 5,000: 93.4 %. Additional user: 98.0 % [est.].
 * Storage 25 GB and classic search stay unpublished and unavailable.
+
+## 13. Phase 7.1: AI Boost final prices, utilization sweep, subscription judged separately (2026-12-06)
+
+Unchanged commercial decisions: plan prices $79/$756, $199/$1908, $499/$4788; allowances 5M/20M/60M tokens, Enterprise custom; search packs $39/$129/$349; classic search 0; storage unpublished; actual tokens 1:1 (no weights, no AI Credits). Model: `p71_prof.py` (job workspace, same cost rates as §12). Class: **estimated** from measured cost rates.
+
+### 13.1 AI Boost at the final prices (reference cost $2.00 per 1M tokens, Stripe fee 2.9% + $0.30)
+
+| Pack | Price | Margin on chat mix | Margin on research mix | Margin at the $2/M ceiling | Result (≥ 60%) |
+|---|---|---|---|---|---|
+| AI Boost 5M | $25 | 88.0% | 62.0% | **60.0%** | ✅ (at the limit) |
+| AI Boost 15M | $79 | 88.6% | 63.9% | 62.0% | ✅ |
+| AI Boost 50M | $259 | 88.4% | 63.3% | 61.4% | ✅ |
+| AI Boost 100M | $519 | 88.4% | 63.4% | 61.5% | ✅ |
+
+No pack falls below 60%, so no shortfall is reported and no price was raised. The 5M pack is exactly at the threshold at the ceiling rate: any future rise of the reference cost above $2/M makes it the first to fall below. They stay **unpublished** until the owner publishes them (price versions are in the dev catalog, Stripe test prices exist; see script 011).
+
+### 13.2 Plans at 25 / 50 / 75 / 100 % utilization and at the maximum reachable
+
+Required margin: 75% monthly, 70% annual.
+
+| Plan | Billing | Price | 25% | 50% | 75% | 100% | Subscription only, all tokens on research (maximum reachable) | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| Starter | monthly | $79 | 94.1% | 92.0% | 89.9% | 87.8% | 81.8% | ✅ |
+| Starter | annual | $63/mo | 92.6% | 90.0% | 87.3% | 84.7% | 77.2% | ✅ |
+| Professional | monthly | $199 | 92.5% | 89.1% | 85.6% | 82.2% | **74.1%** (cost $51.47, shortfall $1.72) | ❌ |
+| Professional | annual | $159/mo | 90.7% | 86.3% | 82.0% | 77.7% | **67.6%** (shortfall $3.77) | ❌ |
+| Business | monthly | $499 | 91.4% | 86.8% | 82.2% | 77.5% | **70.2%** (cost $148.47, shortfall $23.72) | ❌ |
+| Business | annual | $399/mo | 89.2% | 83.5% | 77.7% | 71.9% | **62.8%** (shortfall $28.77) | ❌ |
+
+(At 100 % use of every allowance each plan passes. The failing case is the extreme path below.)
+
+**The failing path.** The customer spends **all** the plan's tokens on research. Each research execution consumes one search. The plan's search allowance covers only part of the executions that the tokens could fund, so the customer buys **search packs** to keep researching. The subscription's own margin is then computed with the extra provider cost of those executions attributed to it.
+
+| Plan | Search packs needed to fund all tokens on research | Minimum price (monthly) | Minimum price (annual per month) |
+|---|---|---|---|
+| Professional | 3 × 25 + 1 × 100 ($246) | **$205.87** (+$6.87) | **$171.56** (+$12.56) |
+| Business | 1 × 300 ($349) | **$593.87** (+$94.87) | **$494.89** (+$95.89) |
+
+Alternative with prices unchanged: lower the token allowance so that the same path passes. Tokens fundable at the required margin with the current search allowances: Professional ≈ 19.1M monthly / 18.0M annual (today 20M), Business ≈ 47.5M monthly / 44.8M annual (today 60M).
+
+### 13.3 Subscription and add-ons judged separately
+
+* **Add-ons stand on their own** (each must clear 60%): search packs 87.0% / 84.3% / 82.6% at 2× the measured depth; e-mails 5,000 at 93.4%; additional user 98.0%; AI Boost see 13.1. All pass.
+* **Combined view.** Re-running the 1,008 combinations at 100% utilization (4,032 scenarios over 25/50/75/100%): **0 failing**. When the customer buys packs, the pack's own margin pays for the extra executions, so the *combination* clears the threshold in every scenario (for example Professional + 3 × 25 + 1 × 100 packs: 88.4% combined).
+* **Subscription alone.** Judged on its own (as the owner asked in Phase 7.1), Professional and Business fail the extreme path above. This is a **commercial publication blocker for the Professional and Business plans** until the owner chooses: raise the price to the minimum above, lower the token allowance, or accept the margin on that path. Starter passes. Nothing was changed.
+
+### 13.4 Configuration checks
+
+A check consumes tokens from the customer's allowance (≤ 2,200 per call at the 700-token output cap), never a search, and is rate limited to 30 per hour per organization: at most 21,600 calls a month, i.e. 47.5M tokens, at ≤ $0.60 per 1M on gpt-4o-mini ≈ $28.51 per month at the absolute cap. It draws from the customer's own allowance, so it exhausts the allowance rather than adding uncovered cost. Realistic use is a small fraction of that.

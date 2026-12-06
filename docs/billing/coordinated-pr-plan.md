@@ -67,3 +67,17 @@ Each PR description must link this plan, the manifest and the repository's own b
 
 * Leadsphere-Web `develop` has 5 ESLint errors in `src/lib/api.ts` (lines 50, 100, 222) and `src/lib/csvExport.ts:45`. They come from commits already on `develop` (a018da9, 9361468, 3f635c5). The billing files are lint-clean.
 * Nexthire-Api and Nexa-Api are public repositories, which is the owner's decision (manifest §5 item 2).
+
+## 7. Phase 7.1 additions (same branch `feature/nexa-billing-integration` in every repository; no PR opened)
+
+| Repository | Phase 7.1 change |
+|---|---|
+| Nexa-Api | Script 011 (AI Boost v3), Enterprise entitlement preview endpoint and server-side acknowledgement, add-on publication guard also refuses `disabled` features, AI execution inventory and Phase 7.1 docs |
+| Nexa-Web | Enterprise wizard shows server-resolved effective entitlements and requires acknowledgement; undefined capacity fields are blank; NexaAdminApi bounded SQL read retry (+ `server.Tests`, a new xUnit project) |
+| Leadsphere-Api | Research accounting bypass closed (atomic claim, reserve before work, delete never refunds), configuration check endpoint, new regression tests (325 total) |
+| Leadsphere-Web | Configuration check UI and cost wording (en/es); all 16 ESLint errors fixed without disabling rules (32 warnings remain, pre-existing) |
+| Nexthire-Api | `/api/org/users/me` returns 403 `nexthire_membership_required` for users without NextHire membership; tests |
+| Nexthire-Web | Settings header and branding upload no longer overflow on mobile; the 403 state is handled |
+| Leadsphere-Prospecting, Messenger, Document | No change; suites re-run |
+
+**Merge-order impact:** none. `server.Tests` adds a test project next to `server/`; confirm that CI picks it up or ignores it before the Nexa-Web PR.

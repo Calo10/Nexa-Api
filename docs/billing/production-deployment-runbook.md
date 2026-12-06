@@ -35,6 +35,7 @@ Use it together with:
 | `008-billing-leadsphere-hardening.sql` | 6.1 | schema + seed (provider pricing / counters, trials, search depth) | header of the script | dev |
 | `009-billing-leadsphere-commercial-final.sql` | 6.2 | seed (approved matrix, search-pack price v2) | header of the script | dev |
 | `010-billing-leadsphere-ai-boost-v2.sql` | 7 | seed (AI Boost price v2 $25 / $75 / $249 / $499, search-pack restriction text) | header of the script | dev |
+| `011-billing-leadsphere-ai-boost-v3.sql` | 7.1 | seed (AI Boost final price v3 **$25 / $79 / $259 / $519**; closes v2, never mutates it) | header of the script: reopen v2, delete unreferenced v3 rows, archive their Stripe test prices | dev (applied twice: idempotent) |
 
 * **Production:** none of them has been applied.
 * **QA:** check what is already applied with `SELECT name FROM sys.tables WHERE name IN ('product_subscriptions', 'custom_agreements', 'provider_usage_events')` and the catalog rows per script.
@@ -120,6 +121,10 @@ Secrets live in Key Vault (App Service references). They are never committed, ne
 - [ ] `Webhooks__InboundKeySha256`
 - [ ] `Frontend__BaseUrl`, `Nexa__BaseUrl`
 - [ ] Its **own** `ConnectionStrings__NextHireDb` (never NexaCoreDB credentials)
+
+**Nexa-Web / NexaAdminApi (Phase 7.1, optional):** `SqlResilience__{Enabled, MaxAttempts, BaseDelayMilliseconds, MaxDelayMilliseconds}` (defaults: enabled, 3 attempts, 200 ms base, 2 s cap). Reads only; writes are never retried.
+
+**Leadsphere-Api (Phase 7.1, optional):** `SearchConfigValidation__{Enabled, AllowedModels__n, MaxOutputTokens, MaxInputCharacters, MaxCallsPerOrgPerHour, MaxConcurrentPerOrg, MaxConcurrentGlobal}` (defaults: enabled, gpt-4o-mini and gpt-4.1-mini, 700 tokens, 6,000 characters, 30 per hour per organization, 1 and 8 concurrent). The deployment that `AzureOpenAI__ChatDeployment` resolves to must map (in `BillingMetering__Deployments__n`) to an allowed model, otherwise the check answers 503.
 
 **Leadsphere-Api:**
 - [ ] `NexaBilling__{BaseUrl, ServiceKey (secret), Product=leadsphere}`

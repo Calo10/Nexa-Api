@@ -70,3 +70,10 @@ Every real organization must be classified before Phase 9.3.
 * Manual plans, agreements and exemptions are console rows: suspend or cancel them in the console. No Stripe object exists for manual billing.
 * Products return to `ObserveOnly` (`production-rollback-runbook.md`).
 * Customer data is never deleted by migration or rollback.
+
+## 6. Phase 7.1 notes (strategy only, nothing executed)
+
+* **Agreements.** The new acknowledgement rule (an agreement must acknowledge every material capability it leaves undefined) applies only when a new agreement is created through the admin API or the console wizard. Existing agreements, including EX2, are not re-evaluated and nothing was changed. If an existing agreement is re-created or cloned, expect the 409 `entitlements_incomplete` until its entitlements are completed or acknowledged.
+* **AI Boost price versions.** Purchases keep the price version they were bought at (v1, v2 or v3). Script 011 closes v2 and adds v3 ($25 / $79 / $259 / $519); grants already bought are unchanged. Nothing is published, so no customer sees v3 until the owner publishes.
+* **Searches in flight at enforcement time.** Searches that exist before Enforced was enabled have no reserved unit. The first run or pre-test after enabling reserves one; deleting a search never refunds. Include "number of pre-existing searches per organization" in the dry-run output so sales can forecast first-month search usage.
+* **NextHire orgs that never entered NextHire.** `/api/org/users/me` now answers 403 `nexthire_membership_required` (not 404) and grants nothing; the migration must not create NextHire memberships for these users implicitly.

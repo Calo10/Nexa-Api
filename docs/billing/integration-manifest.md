@@ -3,7 +3,7 @@
 Central inventory of every repository taking part in centralized billing (subscriptions, entitlements, Stripe, AI consumption and product billing integration).
 **Update this file at the end of every implementation phase.**
 
-* **Last update:** 2026-12-06. Phase 7: cross-product integration and regression testing, final LeadSphere commercial decisions (unpublished), production-readiness documents. Phase 8 not started.
+* **Last update:** 2026-12-06. Phase 7.1: final release blockers and acceptance (research accounting bypass closed, AI Boost v3 prices, Enterprise entitlement preview and acknowledgement, bounded SQL read retry, NextHire fixes, LS-Web ESLint, genuine Stripe CLI webhook delivery). Nothing published, no PR, no deployment. Phase 8 not started and waiting for explicit product owner authorization.
 * **Canonical branch:** `feature/nexa-billing-integration`, in every affected repository.
 
 ## 1. Git rules (all remaining billing phases)
@@ -142,6 +142,20 @@ Canonical branch `feature/nexa-billing-integration` created from `develop` in ea
 | 9.2 | ObserveOnly in production, at least 14 days and until the exit criteria hold | not started |
 | 9.3 | Enforced and publication | not started |
 
+### 2.7 Phase 7.1 status per repository (2026-12-06)
+
+| Repository | Latest commit on `feature/nexa-billing-integration` | Phase 7.1 change | Tests |
+|---|---|---|---|
+| Nexa-Api | `cfde6ee` (+ the docs commit that carries this manifest) | Script 011 (AI Boost v3); entitlement preview endpoint `POST v1/admin/billing/agreements/entitlement-preview` and acknowledgement gate (409 `entitlements_incomplete`); publication guard also refuses `disabled` features; AI execution inventory and profitability section 13 | 267 passed, 7 env-gated skips |
+| Nexa-Web | `10eca57` | Wizard shows the backend-resolved entitlements and requires acknowledgement; blank undefined capacity fields; NexaAdminApi bounded SQL read retry (`server/Options/SqlResilienceOptions.cs`, `server/Data/SqlTransient.cs`); new `server.Tests` xUnit project; two layout fixes | vitest 32, server 12 |
+| Leadsphere-Api | `956cc77` | Research accounting bypass closed (`e2b08c6`), configuration check endpoint `POST api/searches/validate-config` (gpt-4o-mini, tokens only, never a search), six accounting regression tests | 325 |
+| Leadsphere-Web | `a3ff5fa` | Configuration check UI and cost wording (en/es); 16 ESLint errors fixed without disabling rules | vitest 26, ESLint 0 errors / 32 warnings |
+| Nexthire-Api | `6326c2e` | `/api/org/users/me` returns 403 `nexthire_membership_required` instead of 404 | 485 |
+| Nexthire-Web | `73d9911` | Settings header and branding upload no longer overflow on mobile; the 403 state is handled | vitest 11 |
+| Leadsphere-Prospecting, Nexa-Messenger-Function, Nexa-Document-Function | unchanged (`10c5255`, `e29b5dd`, `d12ec33`) | none (regression only) | 48 / 25 / 18 |
+
+New configuration (names only): `SqlResilience__*` (NexaAdminApi), `SearchConfigValidation__*` (Leadsphere-Api). Details in `production-deployment-runbook.md` §4.
+
 ### 2.6 Repositories not modified yet
 
 | Repository | Visibility | Default branch | Purpose |
@@ -164,6 +178,8 @@ Canonical branch `feature/nexa-billing-integration` created from `develop` in ea
 | `007-billing-seed-leadsphere.sql` | 6 | LeadSphere v1 catalog (Starter / Professional / Business, legacy plans kept), features with rollout status, add-ons and AI Boost, internal budgets, gpt-5-mini pricing for `leadsphere-discovery`. Plans and add-ons inserted **unpublished** |
 | `010-billing-leadsphere-ai-boost-v2.sql` | 7 | LeadSphere AI Boost price version 2 ($25 / $75 / $249 / $499 for 5M / 15M / 50M / 100M; v1 closed, kept for history; names "AI Boost 5M" …), search-pack restriction descriptions. NextHire `ai_boost_*` untouched. Nothing published. Stripe test prices created by the catalog sync. Rollback in the script header |
 | `009-billing-leadsphere-commercial-final.sql` | 6.2 | Weekly monitoring feature `leadsphere.signals.interval_days.min` (7), classic-search allowance `leadsphere.search.classic.monthly` (0, planned), monitors Pro 8 / Business 20, AI budgets 9.5 / 38 / 114, search-pack price v2 ($39 / $129 / $349, v1 closed), AI Boost provider budget $2 / 1M. Nothing published. Rollback in the script header |
+
+| `011-billing-leadsphere-ai-boost-v3.sql` | 7.1 | LeadSphere AI Boost price version 3 ($25 / $79 / $259 / $519 for 5M / 15M / 50M / 100M tokens); v2 closed and kept for history; applied to dev only; Stripe test prices created lazily by the console |
 
 * All scripts are additive and idempotent: no destructive statements.
 * Apply them in numeric order. They are applied to **dev only**; production has none.
@@ -325,3 +341,4 @@ Before integrating, check that all repositories agree on API contracts (`docs/bi
 | 2026-12-06 | 6.1 LeadSphere billing hardening & cost optimization | Nexa-Api, Nexa-Web, Leadsphere-Api, Leadsphere-Prospecting, Leadsphere-Web | Nexa-Api 7e90bf7, 5a7e18d + this docs commit; Nexa-Web 1f8f48e; Leadsphere-Api 4c1008d; Prospecting 70f1b02, 81775da; Leadsphere-Web ae2f04e + fix | Script 008 applied to dev only. Search depth, atomic capacity, provider metering (SerpAPI / CSE; Bing retired, no price → blocked), card-less trial with abuse protection, system e-mail log, image gating, admin pages, customer trial / credits / depth UI. Benchmark: `low` rejected. Trial and provider E2E 18/18 (local API + dev DB), test records removed. **Not ready to publish** (`leadsphere-publication-readiness.md`). New config: `BillingEnforcement:Modes:trial`, Prospecting modes `search.companies.max` / `prospects.stored.max` / `data_providers.budget.monthly`, `OpenAi:ReasoningEffort` (unset), `SystemEmail:DedupeSeconds` (60); all Disabled by default |
 | 2026-12-06 | 6.2 LeadSphere commercial finalization & acceptance | Nexa-Api, Nexa-Web, Leadsphere-Api, Leadsphere-Prospecting, Leadsphere-Web | Nexa-Api 0bed1ee, 6a930f9 + this docs commit; Nexa-Web 8388810; Leadsphere-Api ae0df50; Prospecting 10c5255; Leadsphere-Web 88bfdbb, 68238b6, b11d790 | Script 009 applied to dev only. Approved matrix and prices, actual tokens 1:1, weekly monitoring, AI search default, classic separated, bounded discovery recovery, admin credit terms. Enterprise regression 55/55; regression suites green; browser QA (owner / member, desktop / mobile, en / es) found and fixed terminology, trial overview and pricing issues. **Not publishable yet** (§5 item 15) |
 | 2026-12-06 | 7 Cross-product integration & regression | Nexa-Api, Nexa-Web, Leadsphere-Api, Leadsphere-Web, Nexthire-Api, Nexa-Document-Function (Prospecting, Nexthire-Web, Messenger: regression only) | Nexa-Api e20a0f4 + this docs/ops commit; Nexa-Web 5f006b8; Leadsphere-Api 5f514c7; Leadsphere-Web 1ed199a, 0da5322; Nexthire-Api 9ea65bf, 71384a4; Document d12ec33 | Script 010 (AI Boost v2 versioned prices $25/$75/$249/$499, never mutating v1) and publish guard for planned features; shared client 1.2.0 everywhere; search packs with en/es restrictions; 1,008-combination margin regression; A–G 68/68, Enterprise 53/53 + 55/55, modes 6/6, guard 4/4, browser LS 110/110, NH 40/40, console 63/63; runbooks, ObserveOnly plan, customer migration plan, PR plan; read-only ops SQL. Nothing published, nothing deployed, no merge |
+| 2026-12-06 | 7.1 Final release blockers & acceptance | Nexa-Api, Nexa-Web, Leadsphere-Api, Leadsphere-Web, Nexthire-Api, Nexthire-Web (Prospecting, Messenger, Document: regression only) | Nexa-Api f8b4c25, cfde6ee + this docs commit; Nexa-Web b2244c6, 4a0b858, 10eca57; Leadsphere-Api e2b08c6, 956cc77; Leadsphere-Web a3ff5fa; Nexthire-Api 6326c2e; Nexthire-Web 73d9911 | Research bypass closed; AI Boost v3 prices; Enterprise preview and acknowledgement; SQL read retry; NextHire 403 and mobile overflow; LS-Web ESLint; genuine Stripe CLI webhook delivery 21/21; technical readiness ✅, commercial ❌ (Professional and Business margin), enforcement ❌. Nothing published. Phase 8 not started |

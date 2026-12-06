@@ -72,3 +72,13 @@ All of these must hold over the last 7 consecutive days:
 * Move per product, and per feature when useful (`BillingEnforcement__Features__{key}`).
 * Start with the features with the lowest risk (paid AI, purchases), then capacity limits.
 * Keep watching M1–M10 daily for 14 days after Enforced.
+
+## 6. Phase 7.1 additions to the daily review
+
+| Check | Where | Expected |
+|---|---|---|
+| Search accounting: reserved vs confirmed vs released searches per organization (`usage_reservations`, kind `search`), plus searches whose job was deleted | NexaCoreDB | Released only for jobs that never started or failed without results. A deleted search whose job started is confirmed (never refunded) |
+| Configuration checks per organization (`ai_usage_events`, source `search.config_validation`) | NexaCoreDB | Below the quota (30/hour); no search units consumed by this source |
+| Transient SQL retries in NexaAdminApi | NexaAdminApi log, `Transient database failure … retry n/m` | Occasional; repeated exhaustion (`Database read failed after n attempts`) is an incident |
+| Stripe webhook events | `stripe_webhook_events`: status `failed` or `pending` older than 5 minutes | None. `ignored` is normal (event types Nexa does not act on) |
+| Webhook API version | `stripe_webhook_events.api_version` | Matches the endpoint's pinned version in production (the dev CLI forwards the account default, `2018-02-06`, and Nexa still processes it by re-reading Stripe state) |
