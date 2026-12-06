@@ -121,11 +121,15 @@ public class AdminBillingController : ControllerBase
     /// <summary>Pushes plans / add-on prices to Stripe. dryRun defaults to true: nothing is created unless dryRun=false.</summary>
     [Authorize(Policy = BillingPolicies.PlansManage)]
     [HttpPost("catalog/sync")]
-    public async Task<IActionResult> SyncCatalog([FromQuery] string? product, [FromQuery] bool dryRun = true, CancellationToken ct = default)
+    public async Task<IActionResult> SyncCatalog([FromQuery] string? product, [FromQuery] bool dryRun = true,
+        [FromQuery] bool includeUnpublished = false, CancellationToken ct = default)
     {
-        var actions = await _sync.SyncAsync(product?.ToLowerInvariant(), dryRun, ct);
-        if (!dryRun) await _orgs.AddAuditAsync(null, "billing.catalog_synced", "stripe_catalog", null, Actor, new { product, actions }, ct);
-        return Ok(new { dryRun, actions });
+        // Preparing unpublished plans is scoped to one product, so a whole-catalog sync never touches draft plans by accident.
+        if (includeUnpublished && string.IsNullOrWhiteSpace(product))
+            throw new BillingException(400, "product_required", "includeUnpublished requires a product.");
+        var actions = await _sync.SyncAsync(product?.ToLowerInvariant(), dryRun, ct, includeUnpublished);
+        if (!dryRun) await _orgs.AddAuditAsync(null, "billing.catalog_synced", "stripe_catalog", null, Actor, new { product, includeUnpublished, actions }, ct);
+        return Ok(new { dryRun, includeUnpublished, actions });
     }
 
     // ------------------------------------------------------------------ organizations

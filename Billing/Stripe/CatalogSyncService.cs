@@ -25,14 +25,18 @@ public class CatalogSyncService
         _options = options.Value;
     }
 
-    public async Task<List<CatalogSyncAction>> SyncAsync(string? productCode, bool dryRun, CancellationToken ct)
+    /// <param name="includeUnpublished">
+    /// Also prepares Stripe products/prices of active, not yet published plans (e.g. a new catalog under validation). It changes nothing
+    /// about visibility: checkout and the public catalog still require the plan to be published.
+    /// </param>
+    public async Task<List<CatalogSyncAction>> SyncAsync(string? productCode, bool dryRun, CancellationToken ct, bool includeUnpublished = false)
     {
         if (!_stripe.IsConfigured) throw new BillingException(503, "stripe_not_configured", "Stripe is not configured.");
         if (_stripe.IsLiveKey && !_options.Stripe.AllowLiveMode)
             throw new BillingException(409, "stripe_live_mode_blocked", "Catalog sync against a live Stripe account requires Billing:Stripe:AllowLiveMode=true.");
 
         var actions = new List<CatalogSyncAction>();
-        var plans = (await _catalog.ListPlansAsync(productCode, ct)).Where(p => p.IsActive && p.ProductKey is not null && (p.IsPublic || p.IsCustom)).ToList();
+        var plans = (await _catalog.ListPlansAsync(productCode, ct)).Where(p => p.IsActive && p.ProductKey is not null && (p.IsPublic || p.IsCustom || includeUnpublished)).ToList();
         var prices = await _catalog.ListPlanPricesAsync(plans.Select(p => p.Id), ct);
 
         foreach (var plan in plans)
