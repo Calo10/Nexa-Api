@@ -174,6 +174,18 @@ public class AuthRepository : IAuthRepository
         }
     }
 
+    /// <summary>
+    /// Records that the user proved ownership of the e-mail address (a consumed magic link or password-reset token was delivered to it).
+    /// First verification wins; never cleared here.
+    /// </summary>
+    public async Task MarkEmailVerifiedAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        using var connection = _connectionFactory.CreateConnection();
+        await connection.ExecuteAsync(new CommandDefinition(
+            "UPDATE users SET email_verified_at = COALESCE(email_verified_at, SYSUTCDATETIME()), updated_at = SYSUTCDATETIME() WHERE id = @Id AND email_verified_at IS NULL",
+            new { Id = userId }, cancellationToken: cancellationToken));
+    }
+
     public async Task ConsumeMagicLinkAsync(Guid magicLinkId, IDbTransaction? transaction = null, CancellationToken cancellationToken = default)
     {
         var now = Sql.UtcNow;

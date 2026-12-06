@@ -37,6 +37,8 @@ public static class BillingModule
         services.AddScoped<UsageService>();
         services.AddScoped<CreditService>();
         services.AddScoped<AiUsageService>();
+        services.AddScoped<TrialService>();
+        services.AddScoped<ProviderUsageService>();
         services.AddScoped<BillingAccountService>();
         services.AddScoped<BillingAdminService>();
         services.AddSingleton<IStripeGateway, StripeGateway>();

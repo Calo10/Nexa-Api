@@ -61,6 +61,7 @@ public static class BillingViews
         canceledAt = s.CanceledAt,
         endedAt = s.EndedAt,
         trialEnd = s.TrialEnd,
+        isTrial = s.IsCardlessTrial,
         pastDueSince = s.PastDueSince,
         suspended = s.SuspendedAt is not null,
         pendingChange = s.PendingPlanPriceId is null ? null : new

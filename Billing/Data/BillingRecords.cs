@@ -1,3 +1,4 @@
+using NexaApi.Billing.Domain;
 namespace NexaApi.Billing.Data;
 
 public class ProductRow
@@ -144,6 +145,10 @@ public class SubscriptionRow
 
     /// <summary>Anchor of the monthly usage cycle (falls back to the period start / creation date).</summary>
     public DateTimeOffset EffectiveUsageAnchor => UsageAnchorAt ?? ContractStartsAt ?? CurrentPeriodStart ?? CreatedAt;
+
+    /// <summary>Card-less product trial (TrialService): manual, with a trial end, trialing or already expired. Never renews or charges.</summary>
+    public bool IsCardlessTrial => BillingMode == "manual" && TrialEnd is not null
+                                   && (Status == SubscriptionStatus.Trialing || Status == SubscriptionStatus.Expired);
 }
 
 public class BillingCustomerRow

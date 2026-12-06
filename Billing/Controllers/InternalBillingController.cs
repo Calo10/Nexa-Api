@@ -113,9 +113,12 @@ public class InternalBillingController : ControllerBase
     }
 
     [HttpGet("credits")]
-    public async Task<IActionResult> Credits(Guid orgId, string product, CancellationToken ct)
+    public async Task<IActionResult> Credits(Guid orgId, string product, [FromQuery] string? type, CancellationToken ct)
     {
-        var balance = await _credits.GetBalanceAsync(orgId, Product(product), CreditTypes.AiTokens, ct);
+        var creditType = type is null ? CreditTypes.AiTokens
+            : type is CreditTypes.AiTokens or CreditTypes.MarketSearches or CreditTypes.OutboundEmails ? type
+            : throw BillingException.BadRequest("Unknown credit type.", "unknown_credit_type");
+        var balance = await _credits.GetBalanceAsync(orgId, Product(product), creditType, ct);
         return Ok(new { balance.CreditType, balance.Remaining, balance.Reserved, balance.Available, balance.NextExpiry, grants = balance.Grants.Select(BillingViews.Grant) });
     }
 

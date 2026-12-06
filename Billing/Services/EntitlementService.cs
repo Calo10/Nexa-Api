@@ -87,10 +87,14 @@ public class EntitlementService
         var subscription = await _orgs.GetSubscriptionAsync(orgId, productCode, ct);
         var access = AccessPolicy.Evaluate(new AccessInput(
             subscription?.Status, subscription?.PastDueSince, !string.Equals(org.Status, "active", StringComparison.OrdinalIgnoreCase),
-            subscription?.SuspendedAt, subscription?.ContractStartsAt, subscription?.ContractEndsAt), now, _options.GracePeriodDays);
+            subscription?.SuspendedAt, subscription?.ContractStartsAt, subscription?.ContractEndsAt,
+            subscription?.IsCardlessTrial ?? false, subscription?.TrialEnd), now, _options.GracePeriodDays);
 
-        // Monthly allowances renew every month from the subscription anchor, also on annual plans.
-        UsagePeriod? period = subscription is null ? null : UsagePeriodCalculator.MonthlyPeriodContaining(subscription.EffectiveUsageAnchor, now);
+        // Monthly allowances renew every month from the subscription anchor, also on annual plans. A card-less trial has ONE period:
+        // its allowances cover the whole trial (start → authoritative end), never a monthly renewal.
+        UsagePeriod? period = subscription is null ? null
+            : subscription.IsCardlessTrial ? new UsagePeriod(subscription.EffectiveUsageAnchor, subscription.TrialEnd!.Value)
+            : UsagePeriodCalculator.MonthlyPeriodContaining(subscription.EffectiveUsageAnchor, now);
 
         var features = await _catalog.ListFeaturesAsync(productCode, ct);
         var planValues = subscription is null

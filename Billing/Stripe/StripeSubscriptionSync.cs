@@ -132,6 +132,9 @@ public class StripeSubscriptionSync
             await ResetAnchorAsync(current.Id, write.UsageAnchorAt, ct);
         }
         var id = await _orgs.UpsertSubscriptionAsync(write, ct);
+        // A paid Stripe subscription that replaces a card-less trial ends the trial (its allowances do not carry over).
+        if (current?.IsCardlessTrial == true && SubscriptionStatus.Live.Contains(status))
+            await MarkTrialConvertedAsync(orgId.Value, plan.ProductKey, ct);
 
         foreach (var (item, price) in addonItems)
         {
@@ -168,6 +171,13 @@ public class StripeSubscriptionSync
             }, "stripe", stripeEventId, null, ct);
         EntitlementService.Invalidate(orgId.Value);
         return new SyncResult(true, changed ? "updated" : "unchanged", orgId, plan.ProductKey, id);
+    }
+
+    private async Task MarkTrialConvertedAsync(Guid orgId, string product, CancellationToken ct)
+    {
+        var n = await _orgs.ExecuteAsync(@"UPDATE product_trials SET status = 'converted', ended_at = SYSUTCDATETIME(), updated_at = SYSUTCDATETIME()
+            WHERE org_id = @O AND product_key = @P AND status IN ('active', 'expired')", new { O = orgId, P = product }, ct);
+        if (n > 0) await _orgs.AddBillingEventAsync(orgId, product, "trial.converted", null, new { }, "stripe", null, null, ct);
     }
 
     private async Task ResetAnchorAsync(Guid subscriptionId, DateTimeOffset? anchor, CancellationToken ct)

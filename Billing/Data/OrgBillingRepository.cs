@@ -13,6 +13,13 @@ public class OrgBillingRepository
 
     public OrgBillingRepository(IDbConnectionFactory db) => _db = db;
 
+    /// <summary>Small targeted statements (status markers) that do not deserve a dedicated method.</summary>
+    public async Task<int> ExecuteAsync(string sql, object args, CancellationToken ct)
+    {
+        using var c = _db.CreateConnection();
+        return await c.ExecuteAsync(new CommandDefinition(sql, args, cancellationToken: ct));
+    }
+
     public const string SubscriptionSelect = @"
         SELECT ps.id AS Id, ps.org_id AS OrgId, ps.product_key AS ProductKey, ps.plan_id AS PlanId,
                p.[key] AS PlanKey, p.name AS PlanName, p.tier_rank AS PlanTierRank, p.is_custom AS PlanIsCustom,

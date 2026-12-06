@@ -8,6 +8,7 @@ public interface IAuthRepository
     Task<Guid> CreateUserAsync(string email, string? fullName, IDbTransaction? transaction = null, CancellationToken cancellationToken = default);
     Task<Guid> InsertMagicLinkAsync(string email, Guid? userId, string tokenHash, DateTimeOffset expiresAt, IDbTransaction? transaction = null, CancellationToken cancellationToken = default);
     Task<MagicLinkRecord?> GetValidMagicLinkByTokenHashAsync(string tokenHash, IDbTransaction? transaction = null, CancellationToken cancellationToken = default);
+    Task MarkEmailVerifiedAsync(Guid userId, CancellationToken cancellationToken = default);
     Task ConsumeMagicLinkAsync(Guid magicLinkId, IDbTransaction? transaction = null, CancellationToken cancellationToken = default);
     Task<Guid> CreateSessionAsync(Guid userId, Guid? orgId, string refreshTokenHash, DateTimeOffset expiresAt, string? userAgent, string? ip, IDbTransaction? transaction = null, CancellationToken cancellationToken = default);
     Task<SessionRecord?> GetSessionByRefreshTokenHashAsync(string hash, IDbTransaction? transaction = null, CancellationToken cancellationToken = default);

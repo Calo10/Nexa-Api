@@ -65,6 +65,8 @@ public class BillingMaintenanceWorker : BackgroundService
         }
         var expiredGrants = await credits.ExpireDueGrantsAsync(ct);
         var manual = await admin.ApplyDueManualChangesAsync(ct);
+        var trialsEnded = await sp.GetRequiredService<TrialService>().ExpireDueAsync(ct);
+        var providerReleased = await sp.GetRequiredService<ProviderUsageService>().ReleaseExpiredAsync(ct);
 
         var retried = 0;
         foreach (var e in await store.ListRetryableAsync(8, 20, ct))
@@ -90,9 +92,11 @@ public class BillingMaintenanceWorker : BackgroundService
             _logger.LogWarning(ex, "Daily MRR snapshot failed");
         }
 
+        if (trialsEnded + providerReleased > 0)
+            _logger.LogInformation("Billing maintenance: {Trials} trials ended, {Provider} provider reservations released", trialsEnded, providerReleased);
         if (released + expiredGrants + manual + retried > 0)
             _logger.LogInformation("Billing maintenance: {Released} reservations released, {Expired} credit grants expired, {Manual} manual changes, {Retried} webhooks retried",
                 released, expiredGrants, manual, retried);
-        return new { released, expiredGrants, manual, retried, mrrSnapshotRows };
+        return new { released, expiredGrants, manual, retried, mrrSnapshotRows, trialsEnded, providerReleased };
     }
 }

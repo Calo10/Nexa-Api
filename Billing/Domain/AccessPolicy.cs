@@ -17,7 +17,9 @@ public sealed record AccessInput(
     bool OrganizationSuspended,
     DateTimeOffset? SubscriptionSuspendedAt,
     DateTimeOffset? ContractStartsAt,
-    DateTimeOffset? ContractEndsAt);
+    DateTimeOffset? ContractEndsAt,
+    bool IsCardlessTrial = false,
+    DateTimeOffset? TrialEndsAt = null);
 
 /// <summary>Maps the normalized subscription state to an access level. Administrative suspension always wins.</summary>
 public static class AccessPolicy
@@ -29,6 +31,12 @@ public static class AccessPolicy
         if (input.Status is null) return new(AccessLevel.None, "no_subscription");
         if (input.ContractStartsAt is { } starts && starts > now) return new(AccessLevel.None, "contract_not_started");
         if (input.ContractEndsAt is { } ends && ends <= now) return new(AccessLevel.None, "contract_expired");
+        // Card-less trial: full access until the authoritative end; afterwards restricted (data, reads and exports stay available,
+        // no new paid operations) even before the maintenance job marks the subscription expired.
+        if (input.IsCardlessTrial)
+            return input.Status == SubscriptionStatus.Trialing && input.TrialEndsAt is { } trialEnds && trialEnds > now
+                ? new(AccessLevel.Full, "trialing")
+                : new(AccessLevel.Restricted, "trial_expired");
 
         switch (input.Status)
         {

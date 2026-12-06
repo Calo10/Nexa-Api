@@ -43,7 +43,8 @@ public class BillingAccountService
         var (plan, price) = await ResolvePublicPriceAsync(product, planKey, interval, orgId, ct);
 
         var existing = await _orgs.GetSubscriptionAsync(orgId, product, ct);
-        if (existing is not null && SubscriptionStatus.Live.Contains(existing.Status) && existing.Status != SubscriptionStatus.Incomplete)
+        // A card-less trial (active or expired) converts through a normal Checkout; paid access starts only with Stripe's confirmation.
+        if (existing is not null && !existing.IsCardlessTrial && SubscriptionStatus.Live.Contains(existing.Status) && existing.Status != SubscriptionStatus.Incomplete)
             throw BillingException.Conflict("The organization already has a subscription for this product. Use the plan change endpoint instead.", "subscription_exists");
 
         var success = ValidateRedirect(successUrl ?? _options.Stripe.CheckoutSuccessUrl, "successUrl");
@@ -113,6 +114,9 @@ public class BillingAccountService
         var ctx = await _entitlements.LoadContextAsync(orgId, product, ct);
         if (!ctx.Access.IsFull)
             throw new BillingException(402, "subscription_required", "An active subscription is required to buy add-ons.", new { reason = ctx.Access.Reason });
+        // Purchased credits need an eligible paid subscription: a free trial cannot buy (or later consume) packages.
+        if (ctx.Subscription?.IsCardlessTrial == true)
+            throw new BillingException(402, "subscription_required", "Add-ons are available with a paid subscription, not during the free trial.", new { reason = "trialing" });
         if (addon.RequiresFeatureKey is { } required && ctx.Entitlements.Get(FeatureKeys.Short(product, required)) is { Enabled: false })
             throw new BillingException(403, "feature_not_included", $"The current plan does not include '{FeatureKeys.Short(product, required)}'.");
 
