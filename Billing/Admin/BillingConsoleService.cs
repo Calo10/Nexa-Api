@@ -438,6 +438,15 @@ public class BillingConsoleService
                 throw BillingException.Conflict("This add-on has provisional pricing. Publishing requires explicit confirmation (confirmProvisional=true).", "confirmation_required");
             var prices = await _catalog.ListAddonPricesAsync(new[] { before.Id }, ct);
             if (!prices.Any(p => p.IsActive)) throw BillingException.Conflict("The add-on has no active price.", "price_not_available");
+            // An add-on that grants a capacity the product does not enforce yet (rollout 'planned', e.g. storage) cannot be sold:
+            // publishing it would advertise a capacity that is not delivered. Product-independent rule (Phase 7).
+            using var pc = _db.CreateConnection();
+            var planned = (await pc.QueryAsync<string>(new CommandDefinition(@"
+                SELECT ae.feature_key FROM addon_entitlements ae JOIN features f ON f.[key] = ae.feature_key
+                WHERE ae.addon_id = @Id AND f.rollout_status = N'planned'", new { before.Id }, cancellationToken: ct))).ToList();
+            if (planned.Count > 0)
+                throw new BillingException(409, "feature_not_available",
+                    "This add-on grants a capacity that is not enforced yet (rollout planned) and cannot be published.", new { features = planned });
         }
         using (var c = _db.CreateConnection())
             await c.ExecuteAsync(new CommandDefinition(@"
