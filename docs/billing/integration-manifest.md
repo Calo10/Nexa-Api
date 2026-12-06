@@ -168,6 +168,8 @@ Also `BillingEnforcement__Mode` (`Disabled` / `ObserveOnly` / `Enforced`), `Bill
    * NextHire implements a conservative, configurable one: restricted access blocks paid creation and keeps reads, edits and exports.
    * Confirm it commercially.
 5. ~~NexthireDB-dev was not reachable.~~ **Resolved 2026-12-05:** validated using NextHire's own dev connection string. NexaCoreDB credentials were never reused.
+6. **LeadSphere's feature catalog** only has `leadsphere.enabled`. Capacity features (for example licensed users) must be defined before LeadSphere agreements or plans can grant them.
+7. **SocialMind** has no repository yet.
 8. **Missing AI pricing (Phase 4):**
    * `ads-image-generator` (NextHire Meta ad images) and `leadsphere-discovery` (gpt-5-mini) have no `ai_model_pricing` rows.
    * In `Enforced` mode, image generation is blocked until it is priced. LeadSphere metering is out of scope.
@@ -181,8 +183,6 @@ Also `BillingEnforcement__Mode` (`Disabled` / `ObserveOnly` / `Enforced`), `Bill
 11. **Phase 4 unresolved usage:**
     * Product-local `unresolved` records (NextHire `nh_billing_usage`, Document `BillingUsageRecords`) are inspected through the product operator endpoints.
     * The Nexa admin console does not list them yet.
-6. **LeadSphere's feature catalog** only has `leadsphere.enabled`. Capacity features (for example licensed users) must be defined before LeadSphere agreements or plans can grant them.
-7. **SocialMind** has no repository yet.
 
 ## 6. Recommended integration order (PRs into `develop`, after authorization)
 
