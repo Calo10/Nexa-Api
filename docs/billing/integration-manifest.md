@@ -32,15 +32,15 @@ Central inventory of every repository taking part in centralized billing (subscr
 | Purpose | Central billing service: catalog, subscriptions, entitlement resolver, usage and AI metering, Stripe sync and webhooks, admin console API, negotiated agreements | Nexa platform admin console. React SPA (billing console) plus `server/` (NexaAdminApi, .NET: platform admins, session → short-lived billing token) |
 | Base branch | `develop` (90c92d4) | `develop` (489c85c). `main` (489c85c) and `develop` were pushed on 2026-12-05 with authorization; `main` is now the GitHub default branch. The repository stays private |
 | Canonical branch | `feature/nexa-billing-integration` | `feature/nexa-billing-integration` |
-| Latest implementation commit | `33e45f5` (Phase 5) | `65496c9` |
-| Implemented phases | 1 Foundation (4628716) · 1.1 Hardening (d1c983a) · 2 Admin console (f4c9d9b, ebdcb2f) · 2.1 Negotiated agreements (5e688c3, f59a2d9) · 3 `customerVisible` in the internal entitlements view (9c46f44) · 5 customer billing APIs for product UIs (33e45f5). Also includes `feature/product-subscriptions` (af233a8) | 2 Admin console (b299b2b) · 2.1 Negotiated agreements (0bb382d, 65496c9) |
+| Latest implementation commit | `8271ea3` (Phase 6) | `65496c9` |
+| Implemented phases | 1 Foundation (4628716) · 1.1 Hardening (d1c983a) · 2 Admin console (f4c9d9b, ebdcb2f) · 2.1 Negotiated agreements (5e688c3, f59a2d9) · 3 `customerVisible` in the internal entitlements view (9c46f44) · 5 customer billing APIs for product UIs (33e45f5) · 6 LeadSphere catalog and unpublished-price sync (a3c5a13, 8271ea3). Also includes `feature/product-subscriptions` (af233a8) | 2 Admin console (b299b2b) · 2.1 Negotiated agreements (0bb382d, 65496c9) |
 | Build | ✅ `dotnet build`: 0 errors, 0 warnings (.NET 10) | ✅ `npm run build` (tsc + Vite) · ✅ `server/` `dotnet build`: 0 errors, 0 warnings |
 | Automated tests | ✅ `dotnet test`: 195 passed, 7 skipped (integration tests that need a database) | ✅ `vitest`: 29/29 · ✅ ESLint with `--max-warnings 0` |
 | End-to-end | ✅ Negotiated agreements with Stripe test clocks: 53/53 (the original 44/44, plus 9 entitlement and revenue checks), 2026-12-05 | ✅ Browser smoke 18/18 (Playwright) against Nexa-Api dev |
 | Database migrations | `scripts/billing/001`–`006` (additive, idempotent), applied to NexaCoreDB-dev only. See §3 | None. NexaAdminApi reads NexaCoreDB tables managed by Nexa-Api scripts |
 | Deployment dependencies | NexaCoreDB (SQL Server). Stripe account and webhook endpoint. Key Vault or App Service settings. The products (NextHire, LeadSphere) consume `/v1/billing` and the internal entitlement API | Nexa-Api deployed with the same `Billing:AdminAuth:SigningKey` as `server/` (`BillingApi:SigningKey`); SPA routes `/nexa-api` → Nexa-Api; NexaCoreDB connection for `server/` |
-| Pending validations | Live-mode Stripe setup (`stripe-setup-checklist.md`) · LeadSphere capacity features in the catalog · LeadSphere integration · issue the production NextHire service key (§4) · production webhook delivery | UI review by the product owner |
-| PR readiness | 🟡 Code complete for phases 1–5; waiting for the coordinated integration | 🟡 Code complete; `develop` now exists as target |
+| Pending validations | Live-mode Stripe setup (`stripe-setup-checklist.md`) · LeadSphere profitability decision before publishing (§5.13) · issue the production NextHire service key (§4) · production webhook delivery | UI review by the product owner |
+| PR readiness | 🟡 Code complete for phases 1–6; waiting for the coordinated integration | 🟡 Code complete; `develop` now exists as target |
 | Intended PR target | `develop` | `develop` |
 
 `main` in Nexa-Api is 3 commits ahead of `develop`. They are only the merge commits of PRs #1–#3 (develop → main), with no content difference, so `develop` is the correct base.
@@ -109,16 +109,26 @@ Applied to NexthireDB-dev only. Locks use `sp_getapplock` |
 | PR readiness | 🟡 Code complete |
 | Intended PR target | `develop` |
 
-### 2.5 Repositories not modified yet (no canonical branch created)
+### 2.5 LeadSphere repositories (joined in Phase 6)
 
-These are the actual repository names in `Calo10`. All of them have `develop`, which will be the base for `feature/nexa-billing-integration` once a phase needs changes there.
+Canonical branch `feature/nexa-billing-integration` created from `develop` in each repository (worktrees), first pushed in Phase 6. Details: `leadsphere-integration.md`.
 
-| Repository | Visibility | Default branch | Purpose (expected billing role) |
+| | **Leadsphere-Api** (private) | **Leadsphere-Prospecting** (**public**) | **Leadsphere-Web** (private) |
 |---|---|---|---|
-| [Leadsphere-Api](https://github.com/Calo10/Leadsphere-Api) | private | master | LeadSphere backend: entitlements and AI usage metering |
-| [Leadsphere-Web](https://github.com/Calo10/Leadsphere-Web) | private | master | LeadSphere frontend |
-| [Leadsphere-Prospecting](https://github.com/Calo10/Leadsphere-Prospecting) | public | master | LeadSphere prospecting / AI workflows: AI consumption metering |
-| [Nexa-Automation-Workflow](https://github.com/Calo10/Nexa-Automation-Workflow) | private | main | Workflow engine library. Metering happens in the host (NextHire); no change needed in Phase 4 |
+| Base | `develop` (c1f037b) | `develop` (226a4c8) | `develop` (77eb72e) |
+| Commits | b46790f, 2ebe9d4, 454c7b3, 25066ea, 2cf1627, ea99dfd (+ doc reference fix) | 03373e6 | 0e3b3c1, 7558733 |
+| Contents | Vendored `Nexa.Billing.Client` 1.1.0; guards and capacity checks under a SQL app lock; seats at sign-in; search, AI, email and workflow-execution metering with reconciler; customer billing API; `GET /api/public/pricing`; `BackgroundJobs:Enabled` gate | Vendored client; `DiscoveryAiMeter` (reserve → call → confirm/release, unresolved kept) for every gpt-5-mini call | Settings → Subscription & Billing (8 tabs + Seats), `BillingRestrictionHost`, dynamic pricing section, en/es, Vitest |
+| Build | ✅ `dotnet build` | ✅ `dotnet build` | ✅ `npm run build`; ESLint clean on the changed files (`api.ts` keeps pre-existing `any` errors) |
+| Tests | ✅ 282 passed; 2 pre-existing failures (`AiAgentServiceTests.GetHired_*`, also failing on `develop`); live seat E2E 7/7 (env-gated) | ✅ 20/20 | ✅ vitest 19/19 |
+| Database | Additive, created at startup if missing: `dbo.ls_licensed_users`, `dbo.ls_billing_usage` (LeadsphereDB). No destructive change | Uses `dbo.ls_billing_usage` (created by Leadsphere-Api) | None |
+| PR readiness | 🟡 Code complete; enforcement `Disabled` by default | 🟡 Code complete | 🟡 Code complete |
+| Intended PR target | `develop` | `develop` | `develop` |
+
+### 2.6 Repositories not modified yet
+
+| Repository | Visibility | Default branch | Purpose |
+|---|---|---|---|
+| [Nexa-Automation-Workflow](https://github.com/Calo10/Nexa-Automation-Workflow) | private | main | Workflow engine library. Metering happens in the hosts; no change needed |
 
 **Not found:** no **SocialMind** backend or frontend, and no shared billing SDK or internal integration library exists in `Calo10` (the organizations `HealthPals` and `Digital-Dash-App` were also checked).
 
@@ -132,6 +142,7 @@ These are the actual repository names in `Calo10`. All of them have `develop`, w
 | `004-billing-ai-model-pricing-azure.sql` | 1.1 | Azure AI model pricing |
 | `005-billing-admin-console.sql` | 2 | Admin console tables, MRR snapshots |
 | `006-custom-agreement-terms.sql` | 2.1 | Negotiated agreements: items, discounts, price changes |
+| `007-billing-seed-leadsphere.sql` | 6 | LeadSphere v1 catalog (Starter / Professional / Business, legacy plans kept), features with rollout status, add-ons and AI Boost, internal budgets, gpt-5-mini pricing for `leadsphere-discovery`. Plans and add-ons inserted **unpublished** |
 
 * All scripts are additive and idempotent: no destructive statements.
 * Apply them in numeric order. They are applied to **dev only**; production has none.
@@ -173,6 +184,12 @@ One client per product. A NextHire key cannot read another product's billing (`4
 * **Nexa-Api:** `Billing__Stripe__PortalConfigurationId` is now **required**: portal sessions fail closed (`409 portal_not_configured`) without it, because Stripe's default configuration can allow plan switching that would bypass Nexa's plan policy. Create a restricted configuration per Stripe mode (payment methods, billing details, invoice history, cancellation; no subscription update). A test-mode configuration exists in the dev Stripe account; **live mode needs its own**. `Billing__AllowedRedirectOrigins__n` must include each NextHire web origin. `Billing__Stripe__CheckoutSuccessUrl` / `CheckoutCancelUrl` are used for agreement Checkout links.
 * **Nexthire-Api:** `Frontend__BaseUrl` (origin for server-built return URLs) and `Nexa__BaseUrl`.
 
+**Phase 6 LeadSphere:**
+* **Leadsphere-Api:** `NexaBilling__BaseUrl`, `NexaBilling__ServiceKey` (secret), `NexaBilling__Product = leadsphere`; `BillingEnforcement__{Mode, Features__{key}, BlockPaidOperationsWhenRestricted, CapacityLockTimeoutSeconds, ManageSubscriptionUrl}`; `BillingMetering__{AiProvider, Deployments__{deployment}, DefaultMaxOutputTokens, MaxOutputTokensCap, CharsPerTokenEstimate, AiReservationTtlSeconds, MessageReservationTtlSeconds, ExecutionReservationTtlSeconds, ReconcileIntervalSeconds, MaxReconcileAttempts, StaleInFlightMinutes, MessageAcceptanceTimeoutHours}`; `Frontend__BaseUrl`; `BackgroundJobs__Enabled` (default true).
+* **Discovery function (Prospecting):** `NexaBilling__*` (same service client), `BillingEnforcement__Mode` (must equal Leadsphere-Api), `BillingMetering__{AiProvider, Deployments__leadsphere-discovery = gpt-5-mini, AiReservationTtlSeconds, CharsPerTokenEstimate}`.
+* **Leadsphere-Web:** `VITE_API_BASE_URL`, `VITE_SALES_CONTACT_URL` (Enterprise "Talk to sales"; no address is hardcoded).
+* **Nexa-Api:** a service client with `Products__0 = leadsphere`; `Billing__AllowedRedirectOrigins__n` must include each LeadSphere web origin.
+
 **Nexthire-Api:** `NexaBilling__BaseUrl`, `NexaBilling__ServiceKey` (secret), `NexaBilling__Product`, `NexaBilling__TimeoutSeconds`, `NexaBilling__MaxRetries`, `NexaBilling__CacheSeconds`.
 Also `BillingEnforcement__Mode` (`Disabled` / `ObserveOnly` / `Enforced`), `BillingEnforcement__Features__{key}`, `BillingEnforcement__BlockPaidOperationsWhenRestricted`, `BillingEnforcement__CountPendingInvitesAsSeats`, `BillingEnforcement__CapacityLockTimeoutSeconds`, `BillingEnforcement__ManageSubscriptionUrl` and `BillingEnforcement__OperatorKeySha256`.
 
@@ -189,10 +206,10 @@ Also `BillingEnforcement__Mode` (`Disabled` / `ObserveOnly` / `Enforced`), `Bill
    * NextHire implements a conservative, configurable one: restricted access blocks paid creation and keeps reads, edits and exports.
    * Confirm it commercially.
 5. ~~NexthireDB-dev was not reachable.~~ **Resolved 2026-12-05:** validated using NextHire's own dev connection string. NexaCoreDB credentials were never reused.
-6. **LeadSphere's feature catalog** only has `leadsphere.enabled`. Capacity features (for example licensed users) must be defined before LeadSphere agreements or plans can grant them.
+6. ~~LeadSphere's feature catalog only has `leadsphere.enabled`.~~ **Resolved in Phase 6** (script 007).
 7. **SocialMind** has no repository yet.
 8. **Missing AI pricing (Phase 4):**
-   * `ads-image-generator` (NextHire Meta ad images) and `leadsphere-discovery` (gpt-5-mini) have no `ai_model_pricing` rows.
+   * `ads-image-generator` (NextHire Meta ad images) has no `ai_model_pricing` row. `leadsphere-discovery` (gpt-5-mini) was priced in Phase 6.
    * In `Enforced` mode, image generation is blocked until it is priced. LeadSphere metering is out of scope.
    * No price was invented.
 9. **Secrets committed before Phase 4 (security):**
@@ -210,11 +227,20 @@ Also `BillingEnforcement__Mode` (`Disabled` / `ObserveOnly` / `Enforced`), `Bill
     * `past_due` / grace / `suspended` / `canceled` / `expired` presentations are covered by unit tests and code review, not by a browser run with a real Stripe failure.
     * Hiring-manager seats and several capacity metrics are shown as "not measured yet" until NextHire counts them.
 
+13. **Phase 6 LeadSphere (decisions before publishing any LeadSphere plan):**
+    * **Profitability:** at full search depth the internal AI budget allows only ≈ 16 / 41 / 104 of the 25 / 100 / 300 advertised searches (`leadsphere-profitability.md`). Choose reasoning effort / search depth or budgets.
+    * **Data-provider costs** (SerpAPI, Google CSE, Bing) are not metered; `data_providers.budget.monthly` is planned.
+    * **Unmetered or partial paths:** DALL·E in `MetaAdsService` (blocked in Enforced), discovery inserts not capacity-checked per insert, template re-activation and signal renew not capacity-checked, system emails not metered.
+    * **Landing hero** still advertises the legacy "14-day free trial", but the v1 catalog has no trial. Decide and align the copy.
+    * Add-ons, search packs and the email pack stay unpublished (packs have no Stripe price: expiration rules not defined).
+    * LeadSphere has no invitation flow: seats are taken at first sign-in (see `leadsphere-integration.md` §3).
+    * `appsettings.Development.json` is tracked in Leadsphere-Api `develop` (pre-existing, not changed); review it for secrets.
+
 ## 6. Recommended integration order (PRs into `develop`, after authorization)
 
 1. **Nexa-Api:** schema scripts 001–006, then the billing API. Every other repository depends on its contracts.
 2. **Nexa-Web:** the console depends on the `/v1/admin/billing` contracts and on the shared signing key.
-3. **Product backends:** Nexthire-Api, then Leadsphere-Api and Leadsphere-Prospecting (entitlements, usage reservations, AI metering).
+3. **Product backends:** Nexthire-Api, then Leadsphere-Api (creates `ls_billing_usage`) before Leadsphere-Prospecting.
 4. **Product frontends:** Nexthire-Web and Leadsphere-Web.
 5. **Shared services:** Nexa-Messenger-Function (before NextHire metering is Enforced: NextHire relies on `X-Message-Id` and the `Uncertain` status) and Nexa-Document-Function. Nexa-Automation-Workflow needs no PR.
 
@@ -247,3 +273,4 @@ Before integrating, check that all repositories agree on API contracts (`docs/bi
 | 2026-12-05 | 3 NextHire backend integration | Nexa-Api, Nexthire-Api, Nexa-Web (branches only) | Nexa-Api 9c46f44 + this manifest update; Nexthire-Api ad38b7d, 413ac52; Nexa-Web `main`/`develop` 489c85c | Nexthire-Api canonical branch created from `develop`. Enforcement layer, product-agnostic client, customer endpoints and reconciliation added, with `Mode = Disabled` by default. Nexa-Api: additive `customerVisible` field in the internal entitlements view. Specification received truncated at §26 "Testing" |
 | 2026-12-05 | 5 NextHire customer Subscription & Billing UI | Nexa-Api, Nexthire-Api, Nexthire-Web | Nexa-Api 33e45f5 + this manifest update; Nexthire-Api ba37d71; Nexthire-Web 55a14eb | Nexthire-Web canonical branch created from `develop` and pushed. Customer billing UI with server previews and webhook-confirmed returns; Nexa: agreement customer view, add-on preview, AI usage without costs, portal fails closed. Stripe test-mode browser E2E passed; all test records removed. LeadSphere not started |
 | 2026-12-05 | 4 Usage metering (AI, messaging, automation) | Nexthire-Api, Nexa-Messenger-Function, Nexa-Document-Function, Nexa-Api (manifest only) | Nexthire-Api 7a084cd, 1bb6ced, 86fcbca, e338e7f, e6b4a88; Messenger 9715807, e29b5dd; Document 721efa1, e385704 | Canonical branches created from `develop` in Messenger and Document. Every AI, email, WhatsApp and workflow-execution path is metered (`docs/billing/usage-metering.md` in Nexthire-Api), with default modes `Disabled`. Phase 3 closure: invitation expiry and NexthireDB-dev validation. Nexa-Web: console verified against real metered data, no change. Not metered: LeadSphere (out of scope); ad images blocked until priced |
+| 2026-12-06 | 6 LeadSphere billing & subscription | Nexa-Api, Leadsphere-Api, Leadsphere-Prospecting, Leadsphere-Web | Nexa-Api a3c5a13, 8271ea3 + docs; Leadsphere-Api b46790f…ea99dfd; Prospecting 03373e6; Leadsphere-Web 0e3b3c1, 7558733 | LeadSphere canonical branches created from `develop` and pushed. Catalog v1 (unpublished), Stripe test prices synced (12/12), enforcement + seats + metering (`Disabled` by default), customer billing UI, dynamic pricing. Enterprise E2E 53/53, live seat E2E 7/7, browser E2E with Stripe test; test records removed. Measured gpt-5-mini cost per search; profitability decision pending. Nexa-Web: no change needed |

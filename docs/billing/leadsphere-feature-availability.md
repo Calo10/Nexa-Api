@@ -12,7 +12,7 @@ The approved commercial matrix defines the **intended packaging**. It does not p
 | Key | Commercial feature | Audit | Evidence in LeadSphere | Phase 6 enforcement |
 |---|---|---|---|---|
 | `users.max` | Licensed users | **available** | Users and memberships live in Nexa; LeadSphere has no team/invite endpoints. A LeadSphere seat is activated when a member first signs in (`FinishLoginAsync`) | Seat activation at sign-in (`ls_licensed_users`, app lock); release by an org admin |
-| `prospects.stored.max` | Stored prospects | **available** | `ls_companies` (`CompaniesController` create, discovery inserts) | Manual create + discovery queue; discovery caps new companies at the remaining capacity |
+| `prospects.stored.max` | Stored prospects | **available** | `ls_companies` (`CompaniesController` create, discovery inserts) | Manual create (`CompaniesController`). Discovery inserts are **not** capped: one run can overflow by up to its batch size (reported as over capacity; see `leadsphere-integration.md` §5) |
 | `searches.saved.max` | Saved searches | **available** | `ls_searches` (`SearchesController` create/duplicate) | Create and duplicate |
 | `monitors.active.max` | Active monitors | **available** | `ls_signals` (`SignalsController` create) | Create |
 | `lists.max` | Prospect lists | **available** | `ls_saved_lists` (`SavedListsController` create) | Create |
@@ -24,9 +24,9 @@ The approved commercial matrix defines the **intended packaging**. It does not p
 | `automation.workflows.active.max` | Custom workflows | **available** | `ls_wf_definitions` (`WorkflowDefinitionsController` create) | Create |
 | `storage.bytes.max` | Storage | **not implemented** | No file storage; documents are external Nexa.Documents SAS links | Not enforced |
 | `ai.tokens.monthly` | Monthly AI tokens | **available** | Azure OpenAI chat (`AzureOpenAIService` via `MeteredAIService`) and the discovery function (gpt-5-mini) | Nexa AI reservation before every call, confirmation with provider usage |
-| `search.market.monthly` | Monthly AI market searches | **available** | Discovery jobs (`SearchService.QueueDiscoveryAsync` → Service Bus → `DiscoveryJobFunction`) | One unit per discovery job, reserved at queue, committed/released by the function; key = job id |
-| `messaging.email.monthly` | Monthly outbound emails | **available** | `EmailService` → Messenger Function (SendGrid) | Reserved before submit, confirmed on acceptance |
-| `automation.executions.monthly` | Monthly workflow executions | **available** | `ls_wf_executions` (`WorkflowTriggerService`, executions API) | Reserved per execution (deterministic execution id) |
+| `search.market.monthly` | Monthly AI market searches | **available** | Discovery jobs (`SearchService.QueueDiscoveryAsync` → Service Bus → `DiscoveryJobFunction`) | One unit per logical search run, reserved when the discovery job is queued (operation key `{searchId}:{runId}`; Nexa idempotency key `ls:{recordId}:…`), confirmed or released by the Leadsphere-Api reconciler from the job outcome. Pretests are free |
+| `messaging.email.monthly` | Monthly outbound emails | **available** | `EmailService` → Messenger Function (SendGrid) | One unit per recipient, reserved before submit (`X-Message-Id`), confirmed on Messenger acceptance |
+| `automation.executions.monthly` | Monthly workflow executions | **available** | `ls_wf_executions` (`WorkflowTriggerService`, executions API) | One unit per execution (manual and trigger), reserved before start, keyed by the execution id |
 | `ai.budget.monthly` | Internal monthly AI budget | **available** | Internal cost budget enforced by Nexa AI reservations | Nexa (internal, never shown to customers) |
 | `data_providers.budget.monthly` | Internal monthly external data budget | **planned** | SerpAPI / Google CSE / Bing calls have no cost ledger | Not enforced (provider costs not measured per org) |
 | `infrastructure.budget.monthly` | Internal monthly infrastructure allocation | **planned** | Allocation target only | Not enforced |
