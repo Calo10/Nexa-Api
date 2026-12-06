@@ -26,13 +26,15 @@ public class BillingMaintenanceWorker : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!_options.Enabled) return;
+        if (!_options.Enabled) { _logger.LogWarning("Billing maintenance worker disabled (Billing:Maintenance:Enabled = false)"); return; }
+        _logger.LogInformation("Billing maintenance worker started (every {Seconds} s)", Math.Max(10, _options.IntervalSeconds));
         await Task.Delay(TimeSpan.FromSeconds(15), stoppingToken).ContinueWith(_ => { }, CancellationToken.None);
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(Math.Max(10, _options.IntervalSeconds)));
         do
         {
             try
             {
+                _logger.LogDebug("Billing maintenance run starting");
                 await RunOnceAsync(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
