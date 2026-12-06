@@ -146,7 +146,7 @@ Canonical branch `feature/nexa-billing-integration` created from `develop` in ea
 
 | Repository | Latest commit on `feature/nexa-billing-integration` | Phase 7.1 change | Tests |
 |---|---|---|---|
-| Nexa-Api | `cfde6ee` (+ the docs commit that carries this manifest) | Script 011 (AI Boost v3); entitlement preview endpoint `POST v1/admin/billing/agreements/entitlement-preview` and acknowledgement gate (409 `entitlements_incomplete`); publication guard also refuses `disabled` features; AI execution inventory and profitability section 13 | 267 passed, 7 env-gated skips |
+| Nexa-Api | `fb22ae8` (code: `f8b4c25`, `cfde6ee`) | Script 011 (AI Boost v3); entitlement preview endpoint `POST v1/admin/billing/agreements/entitlement-preview` and acknowledgement gate (409 `entitlements_incomplete`); publication guard also refuses `disabled` features; AI execution inventory and profitability section 13 | 267 passed, 7 env-gated skips |
 | Nexa-Web | `10eca57` | Wizard shows the backend-resolved entitlements and requires acknowledgement; blank undefined capacity fields; NexaAdminApi bounded SQL read retry (`server/Options/SqlResilienceOptions.cs`, `server/Data/SqlTransient.cs`); new `server.Tests` xUnit project; two layout fixes | vitest 32, server 12 |
 | Leadsphere-Api | `956cc77` | Research accounting bypass closed (`e2b08c6`), configuration check endpoint `POST api/searches/validate-config` (gpt-4o-mini, tokens only, never a search), six accounting regression tests | 325 |
 | Leadsphere-Web | `a3ff5fa` | Configuration check UI and cost wording (en/es); 16 ESLint errors fixed without disabling rules | vitest 26, ESLint 0 errors / 32 warnings |
