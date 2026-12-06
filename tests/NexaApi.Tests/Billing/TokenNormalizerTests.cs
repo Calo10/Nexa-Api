@@ -45,4 +45,25 @@ public class TokenNormalizerTests
         Assert.True(r.BillableTokens >= 0);
         Assert.True(r.EstimatedCost >= 0);
     }
+
+    [Fact]
+    public void ActualTokens_CountsProviderTokensOnce_IgnoresWeights_KeepsCost()
+    {
+        // 1,000 input of which 200 cached; 500 output of which 300 reasoning (already inside the output total).
+        var usage = new AiTokenUsage(1000, 500, 200, 300);
+        var weighted = TokenNormalizer.Normalize(usage, Pricing);
+        var actual = TokenNormalizer.Normalize(usage, TokenNormalizer.ActualTokens(Pricing));
+        Assert.Equal(1500, actual.BillableTokens);            // no multiplier, reasoning and cached not double counted
+        Assert.NotEqual(weighted.BillableTokens, actual.BillableTokens);
+        Assert.Equal(weighted.EstimatedCost, actual.EstimatedCost); // model prices still drive the internal cost
+        Assert.Null(TokenNormalizer.ActualTokens(null));
+    }
+
+    [Fact]
+    public void LeadSphere_IsAnActualTokenProduct_ByDefault_NextHireIsNot()
+    {
+        var o = new NexaApi.Billing.AiBillingOptions();
+        Assert.Contains("leadsphere", o.ActualTokenProducts);
+        Assert.DoesNotContain("nexthire", o.ActualTokenProducts);
+    }
 }

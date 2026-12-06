@@ -62,6 +62,12 @@ public class AiBillingOptions
     public bool RequireModelPricing { get; set; } = true;
     /// <summary>Provider token totals include cached input tokens (OpenAI/Azure OpenAI semantics).</summary>
     public bool InputTokensIncludeCached { get; set; } = true;
+    /// <summary>
+    /// Products whose customer allowance counts ACTUAL provider tokens: 1 provider token = 1 consumed token, whatever the model. For them
+    /// pricing weights are ignored when deducting (they still never affect cost, which always uses the model's prices). LeadSphere by owner
+    /// decision (Phase 6.2): no multipliers, no AI-credit conversion. Other products keep their configured weights.
+    /// </summary>
+    public List<string> ActualTokenProducts { get; set; } = new() { "leadsphere" };
     /// <summary>Known provider deployments (inventory, not secrets) so the console can flag deployments without pricing.</summary>
     public List<AiDeploymentInfo> Deployments { get; set; } = new();
 }

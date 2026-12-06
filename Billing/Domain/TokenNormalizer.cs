@@ -44,4 +44,8 @@ public static class TokenNormalizer
 
         return new NormalizedAiUsage((long)Math.Ceiling(billable), decimal.Round(cost, 8, MidpointRounding.AwayFromZero), pricing.Currency);
     }
+
+    /// <summary>The same pricing with every weight at 1: the allowance counts actual tokens; prices (cost) are unchanged.</summary>
+    public static ModelPricing? ActualTokens(ModelPricing? pricing) =>
+        pricing is null ? null : pricing with { InputWeight = 1m, OutputWeight = 1m, CachedInputWeight = 1m };
 }

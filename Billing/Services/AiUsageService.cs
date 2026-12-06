@@ -58,7 +58,7 @@ public class AiUsageService
 
         var ctx = await _entitlements.LoadContextAsync(orgId, product, ct);
         var scope = BuildAiScope(ctx);
-        var pricing = await GetPricingAsync(req.Provider, req.Model, req.Deployment, _clock.GetUtcNow(), ct);
+        var pricing = ForProduct(product, await GetPricingAsync(req.Provider, req.Model, req.Deployment, _clock.GetUtcNow(), ct));
         var normalized = TokenNormalizer.Normalize(new AiTokenUsage(req.EstimatedInputTokens, req.EstimatedOutputTokens, 0, null), pricing, _options.Ai.InputTokensIncludeCached);
         var outcome = await _ledger.ReserveAsync(scope, Math.Max(1, normalized.BillableTokens), normalized.EstimatedCost, idempotencyKey, correlationId,
             _usage.ReservationExpiry(req.TtlSeconds), ct);
@@ -73,7 +73,7 @@ public class AiUsageService
         if (req.InputTokens < 0 || req.OutputTokens < 0 || req.CachedInputTokens < 0) throw BillingException.BadRequest("Token counts cannot be negative.");
 
         var occurredAt = req.OccurredAt ?? _clock.GetUtcNow();
-        var pricing = await GetPricingAsync(req.Provider, req.Model, req.Deployment, occurredAt, ct);
+        var pricing = ForProduct(product, await GetPricingAsync(req.Provider, req.Model, req.Deployment, occurredAt, ct));
         var normalized = TokenNormalizer.Normalize(new AiTokenUsage(req.InputTokens, req.OutputTokens, req.CachedInputTokens, req.ReasoningTokens), pricing,
             _options.Ai.InputTokensIncludeCached);
 
@@ -174,6 +174,10 @@ public class AiUsageService
         decimal? costBudget = budget is not null && budget.Source != "none" && budget.Unlimited ? null : budget?.Limit ?? 0m;
         return scope with { TrackCost = true, CostBudget = costBudget };
     }
+
+    /// <summary>Actual-token products ignore pricing weights for the allowance (see <see cref="AiBillingOptions.ActualTokenProducts"/>).</summary>
+    private ModelPricing? ForProduct(string product, ModelPricing? pricing) =>
+        _options.Ai.ActualTokenProducts.Contains(product, StringComparer.OrdinalIgnoreCase) ? TokenNormalizer.ActualTokens(pricing) : pricing;
 
     private async Task<ModelPricing?> GetPricingAsync(string provider, string model, string? deployment, DateTimeOffset at, CancellationToken ct)
     {
