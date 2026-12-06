@@ -32,15 +32,15 @@ Central inventory of every repository taking part in centralized billing (subscr
 | Purpose | Central billing service: catalog, subscriptions, entitlement resolver, usage and AI metering, Stripe sync and webhooks, admin console API, negotiated agreements | Nexa platform admin console. React SPA (billing console) plus `server/` (NexaAdminApi, .NET: platform admins, session → short-lived billing token) |
 | Base branch | `develop` (90c92d4) | `develop` (489c85c). `main` (489c85c) and `develop` were pushed on 2026-12-05 with authorization; `main` is now the GitHub default branch. The repository stays private |
 | Canonical branch | `feature/nexa-billing-integration` | `feature/nexa-billing-integration` |
-| Latest implementation commit | `9c46f44` (Phase 3) | `65496c9` |
-| Implemented phases | 1 Foundation (4628716) · 1.1 Hardening (d1c983a) · 2 Admin console (f4c9d9b, ebdcb2f) · 2.1 Negotiated agreements (5e688c3, f59a2d9) · 3 `customerVisible` in the internal entitlements view (9c46f44). Also includes `feature/product-subscriptions` (af233a8) | 2 Admin console (b299b2b) · 2.1 Negotiated agreements (0bb382d, 65496c9) |
+| Latest implementation commit | `33e45f5` (Phase 5) | `65496c9` |
+| Implemented phases | 1 Foundation (4628716) · 1.1 Hardening (d1c983a) · 2 Admin console (f4c9d9b, ebdcb2f) · 2.1 Negotiated agreements (5e688c3, f59a2d9) · 3 `customerVisible` in the internal entitlements view (9c46f44) · 5 customer billing APIs for product UIs (33e45f5). Also includes `feature/product-subscriptions` (af233a8) | 2 Admin console (b299b2b) · 2.1 Negotiated agreements (0bb382d, 65496c9) |
 | Build | ✅ `dotnet build`: 0 errors, 0 warnings (.NET 10) | ✅ `npm run build` (tsc + Vite) · ✅ `server/` `dotnet build`: 0 errors, 0 warnings |
-| Automated tests | ✅ `dotnet test`: 194 passed, 7 skipped (integration tests that need a database) | ✅ `vitest`: 29/29 · ✅ ESLint with `--max-warnings 0` |
+| Automated tests | ✅ `dotnet test`: 195 passed, 7 skipped (integration tests that need a database) | ✅ `vitest`: 29/29 · ✅ ESLint with `--max-warnings 0` |
 | End-to-end | ✅ Negotiated agreements with Stripe test clocks: 53/53 (the original 44/44, plus 9 entitlement and revenue checks), 2026-12-05 | ✅ Browser smoke 18/18 (Playwright) against Nexa-Api dev |
 | Database migrations | `scripts/billing/001`–`006` (additive, idempotent), applied to NexaCoreDB-dev only. See §3 | None. NexaAdminApi reads NexaCoreDB tables managed by Nexa-Api scripts |
 | Deployment dependencies | NexaCoreDB (SQL Server). Stripe account and webhook endpoint. Key Vault or App Service settings. The products (NextHire, LeadSphere) consume `/v1/billing` and the internal entitlement API | Nexa-Api deployed with the same `Billing:AdminAuth:SigningKey` as `server/` (`BillingApi:SigningKey`); SPA routes `/nexa-api` → Nexa-Api; NexaCoreDB connection for `server/` |
 | Pending validations | Live-mode Stripe setup (`stripe-setup-checklist.md`) · LeadSphere capacity features in the catalog · LeadSphere integration · issue the production NextHire service key (§4) · production webhook delivery | UI review by the product owner |
-| PR readiness | 🟡 Code complete for phases 1–3; waiting for the coordinated integration | 🟡 Code complete; `develop` now exists as target |
+| PR readiness | 🟡 Code complete for phases 1–5; waiting for the coordinated integration | 🟡 Code complete; `develop` now exists as target |
 | Intended PR target | `develop` | `develop` |
 
 `main` in Nexa-Api is 3 commits ahead of `develop`. They are only the merge commits of PRs #1–#3 (develop → main), with no content difference, so `develop` is the correct base.
@@ -53,10 +53,10 @@ Central inventory of every repository taking part in centralized billing (subscr
 | Purpose | NextHire backend: enforces Nexa Billing entitlements, capacities and access state server-side |
 | Base branch | `develop` (245676b) |
 | Canonical branch | `feature/nexa-billing-integration` (created from `develop`) |
-| Commits | Phase 3: `ad38b7d` enforcement coverage matrix (audit) · `413ac52` implementation. Phase 4: `7a084cd` metering · `1bb6ced` uncertain Messenger outcome · `86fcbca` Documents 402 mapping · `e338e7f` scheduled agents stop on denial · `e6b4a88` docs + acceptance tests |
-| Contents | **Phase 4:** `Billing/Metering/` (metered AI gateway, unit meter for email / WhatsApp / workflow executions, durable `nh_billing_usage`, reconciler, operator endpoints) · shared client 1.1.0 (`ai/reserve`, `ai/usage`, credits; net8 + net10) · customer usage status with 70/90/100 % thresholds · `docs/billing/usage-metering.md`, `docs/billing/shared-billing-client.md`. **Phase 3:** `libs/Nexa.Billing.Client` (product-agnostic client) · `Billing/` (enforcement layer, rollout mode, capacity lock, counters, error contract, reconciliation) · guards in jobs, candidates, lead conversion, seats, campaigns, Meta, workflows, templates, AI agents, screening questions · `api/billing/*` customer endpoints · `docs/billing/enforcement-coverage-matrix.md`, `docs/billing/nexa-billing-integration.md` |
+| Commits | Phase 3: `ad38b7d` enforcement coverage matrix (audit) · `413ac52` implementation. Phase 5: `ba37d71` customer Subscription & Billing endpoints. Phase 4: `7a084cd` metering · `1bb6ced` uncertain Messenger outcome · `86fcbca` Documents 402 mapping · `e338e7f` scheduled agents stop on denial · `e6b4a88` docs + acceptance tests |
+| Contents | **Phase 5:** `Billing/Account/` + `Controllers/BillingAccountController.cs`: customer `api/billing/*` endpoints proxied to Nexa with the user's own Nexa token (account, plan change preview/apply, scheduled change cancel, cancel/reactivate, add-ons, Checkout, portal, invoices, agreement, AI credits). Billing administrator (Nexa owner/admin) checked before any financial call; `docs/billing/customer-billing-ui.md`. **Phase 4:** `Billing/Metering/` (metered AI gateway, unit meter for email / WhatsApp / workflow executions, durable `nh_billing_usage`, reconciler, operator endpoints) · shared client 1.1.0 (`ai/reserve`, `ai/usage`, credits; net8 + net10) · customer usage status with 70/90/100 % thresholds · `docs/billing/usage-metering.md`, `docs/billing/shared-billing-client.md`. **Phase 3:** `libs/Nexa.Billing.Client` (product-agnostic client) · `Billing/` (enforcement layer, rollout mode, capacity lock, counters, error contract, reconciliation) · guards in jobs, candidates, lead conversion, seats, campaigns, Meta, workflows, templates, AI agents, screening questions · `api/billing/*` customer endpoints · `docs/billing/enforcement-coverage-matrix.md`, `docs/billing/nexa-billing-integration.md` |
 | Build | ✅ `dotnet build`: 0 errors; no new warnings (the 20 existing warnings are unchanged) |
-| Automated tests | ✅ Phase 4: **465/465**. Real opt-in runs on 2026-12-05 against Nexa-Api dev and NexthireDB-dev, in Enforced mode:
+| Automated tests | ✅ Phase 5: **482/482** (17 new customer-billing tests). Phase 4: **465/465**. Real opt-in runs on 2026-12-05 against Nexa-Api dev and NexthireDB-dev, in Enforced mode:
 * real gpt-4o-mini call reserved, priced and confirmed;
 * email units counted once;
 * no subscription denied;
@@ -91,13 +91,30 @@ Applied to NexthireDB-dev only. Locks use `sp_getapplock` |
 * It is a library vendored into NextHire as a DLL. Its AI, email and WhatsApp activities call host providers, which NextHire meters.
 * It needed no change, so **no canonical branch was created**. Validation of `develop` 7281566: 34/34 tests.
 
-### 2.4 Repositories not modified yet (no canonical branch created)
+### 2.4 Nexthire-Web (joined in Phase 5)
+
+| | **Nexthire-Web** |
+|---|---|
+| GitHub | https://github.com/Calo10/Nexthire-Web (**public** repository; default branch `main`) |
+| Purpose | NextHire frontend: Settings → Subscription & Billing |
+| Base branch | `develop` (fbcdf80) |
+| Canonical branch | `feature/nexa-billing-integration` (created from `develop`, first pushed in Phase 5) |
+| Commits | Phase 5: `55a14eb` |
+| Contents | `src/pages/settings/billing/` (overview, plans & subscription with server previews, usage & limits with 70/90/100 % thresholds, AI credits with AI Boost, add-ons, invoices & payments, payment return page, enterprise agreement view) · `src/api/billingApi.ts` · `src/lib/billing.ts` · `src/components/billing/` (reusable `BILLING_*` error notice, usage meter) · en/es translations · Vitest added (`npm test`) |
+| Build | ✅ `npm run build` (tsc + Vite) · ESLint clean on the changed files (the repository has 249 pre-existing problems elsewhere, unchanged) |
+| Automated tests | ✅ `vitest`: 11/11 (money/quantity formatting, lifecycle states, thresholds, en/es parity, every `BILLING_*` code and state translated, no hardcoded prices) |
+| End-to-end | ✅ Browser E2E with Stripe **test mode** on 2026-12-05 (details in Nexthire-Api `docs/billing/customer-billing-ui.md`): subscribe, upgrade with proration preview, scheduled downgrade + cancel, AI Boost, portal, invoices, cancel/reactivate, recruiter read-only, enterprise promotion $1,500 → $2,000, en/es, mobile 390 px |
+| Database migrations | None |
+| Deployment dependencies | Nexthire-Api with Phase 5 endpoints; `VITE_API_BASE_URL` |
+| PR readiness | 🟡 Code complete |
+| Intended PR target | `develop` |
+
+### 2.5 Repositories not modified yet (no canonical branch created)
 
 These are the actual repository names in `Calo10`. All of them have `develop`, which will be the base for `feature/nexa-billing-integration` once a phase needs changes there.
 
 | Repository | Visibility | Default branch | Purpose (expected billing role) |
 |---|---|---|---|
-| [Nexthire-Web](https://github.com/Calo10/Nexthire-Web) | public | main | NextHire frontend: plan, limits and upgrade UX |
 | [Leadsphere-Api](https://github.com/Calo10/Leadsphere-Api) | private | master | LeadSphere backend: entitlements and AI usage metering |
 | [Leadsphere-Web](https://github.com/Calo10/Leadsphere-Web) | private | master | LeadSphere frontend |
 | [Leadsphere-Prospecting](https://github.com/Calo10/Leadsphere-Prospecting) | public | master | LeadSphere prospecting / AI workflows: AI consumption metering |
@@ -152,6 +169,10 @@ One client per product. A NextHire key cannot read another product's billing (`4
   * `NexaBilling__BaseUrl`, `NexaBilling__Products__{product}__ServiceKey` (secret).
 * **Nexa-Api:** a service client for the Document Function with `Products__0 = nexthire`. It can reuse NextHire's client; a dedicated client is recommended.
 
+**Phase 5 customer billing UI:**
+* **Nexa-Api:** `Billing__Stripe__PortalConfigurationId` is now **required**: portal sessions fail closed (`409 portal_not_configured`) without it, because Stripe's default configuration can allow plan switching that would bypass Nexa's plan policy. Create a restricted configuration per Stripe mode (payment methods, billing details, invoice history, cancellation; no subscription update). A test-mode configuration exists in the dev Stripe account; **live mode needs its own**. `Billing__AllowedRedirectOrigins__n` must include each NextHire web origin. `Billing__Stripe__CheckoutSuccessUrl` / `CheckoutCancelUrl` are used for agreement Checkout links.
+* **Nexthire-Api:** `Frontend__BaseUrl` (origin for server-built return URLs) and `Nexa__BaseUrl`.
+
 **Nexthire-Api:** `NexaBilling__BaseUrl`, `NexaBilling__ServiceKey` (secret), `NexaBilling__Product`, `NexaBilling__TimeoutSeconds`, `NexaBilling__MaxRetries`, `NexaBilling__CacheSeconds`.
 Also `BillingEnforcement__Mode` (`Disabled` / `ObserveOnly` / `Enforced`), `BillingEnforcement__Features__{key}`, `BillingEnforcement__BlockPaidOperationsWhenRestricted`, `BillingEnforcement__CountPendingInvitesAsSeats`, `BillingEnforcement__CapacityLockTimeoutSeconds`, `BillingEnforcement__ManageSubscriptionUrl` and `BillingEnforcement__OperatorKeySha256`.
 
@@ -182,7 +203,12 @@ Also `BillingEnforcement__Mode` (`Disabled` / `ObserveOnly` / `Enforced`), `Bill
     * Configure `Webhooks:InboundKeySha256` (NextHire) and `Webhooks:ForwardKey` (Messenger) before production.
 11. **Phase 4 unresolved usage:**
     * Product-local `unresolved` records (NextHire `nh_billing_usage`, Document `BillingUsageRecords`) are inspected through the product operator endpoints.
-    * The Nexa admin console does not list them yet.
+    * The Nexa admin console does not list them yet (Phase 5 optional item §17, not implemented).
+12. **Phase 5 customer billing UI:**
+    * No recurring add-ons are published for NextHire, so the Add-ons page shows its empty state; AI Boost packages (one-time) are live in test mode with provisional prices.
+    * Invoices are read from the last 100 Nexa invoices of the product (the page says when the list is truncated).
+    * `past_due` / grace / `suspended` / `canceled` / `expired` presentations are covered by unit tests and code review, not by a browser run with a real Stripe failure.
+    * Hiring-manager seats and several capacity metrics are shown as "not measured yet" until NextHire counts them.
 
 ## 6. Recommended integration order (PRs into `develop`, after authorization)
 
@@ -219,4 +245,5 @@ Before integrating, check that all repositories agree on API contracts (`docs/bi
 |---|---|---|---|---|
 | 2026-12-05 | Consolidation | Nexa-Api, Nexa-Web | Nexa-Api f59a2d9 → this manifest commit; Nexa-Web 65496c9 | Created `feature/nexa-billing-integration` from `feature/custom-agreement-terms` in both repositories. No functional changes |
 | 2026-12-05 | 3 NextHire backend integration | Nexa-Api, Nexthire-Api, Nexa-Web (branches only) | Nexa-Api 9c46f44 + this manifest update; Nexthire-Api ad38b7d, 413ac52; Nexa-Web `main`/`develop` 489c85c | Nexthire-Api canonical branch created from `develop`. Enforcement layer, product-agnostic client, customer endpoints and reconciliation added, with `Mode = Disabled` by default. Nexa-Api: additive `customerVisible` field in the internal entitlements view. Specification received truncated at §26 "Testing" |
+| 2026-12-05 | 5 NextHire customer Subscription & Billing UI | Nexa-Api, Nexthire-Api, Nexthire-Web | Nexa-Api 33e45f5 + this manifest update; Nexthire-Api ba37d71; Nexthire-Web 55a14eb | Nexthire-Web canonical branch created from `develop` and pushed. Customer billing UI with server previews and webhook-confirmed returns; Nexa: agreement customer view, add-on preview, AI usage without costs, portal fails closed. Stripe test-mode browser E2E passed; all test records removed. LeadSphere not started |
 | 2026-12-05 | 4 Usage metering (AI, messaging, automation) | Nexthire-Api, Nexa-Messenger-Function, Nexa-Document-Function, Nexa-Api (manifest only) | Nexthire-Api 7a084cd, 1bb6ced, 86fcbca, e338e7f, e6b4a88; Messenger 9715807, e29b5dd; Document 721efa1, e385704 | Canonical branches created from `develop` in Messenger and Document. Every AI, email, WhatsApp and workflow-execution path is metered (`docs/billing/usage-metering.md` in Nexthire-Api), with default modes `Disabled`. Phase 3 closure: invitation expiry and NexthireDB-dev validation. Nexa-Web: console verified against real metered data, no change. Not metered: LeadSphere (out of scope); ad images blocked until priced |
