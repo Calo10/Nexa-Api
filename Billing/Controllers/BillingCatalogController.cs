@@ -16,8 +16,13 @@ namespace NexaApi.Billing.Controllers;
 public class BillingCatalogController : ControllerBase
 {
     private readonly BillingCatalogRepository _catalog;
+    private readonly NexaApi.Billing.Services.TrialService? _trials;
 
-    public BillingCatalogController(BillingCatalogRepository catalog) => _catalog = catalog;
+    public BillingCatalogController(BillingCatalogRepository catalog, NexaApi.Billing.Services.TrialService? trials = null)
+    {
+        _catalog = catalog;
+        _trials = trials;
+    }
 
     [HttpGet]
     public async Task<IActionResult> ListProducts(CancellationToken ct)
@@ -34,9 +39,29 @@ public class BillingCatalogController : ControllerBase
 
         var features = (await _catalog.ListFeaturesAsync(p.Code, ct))
             .Where(f => f.IsCustomerVisible && RolloutStatus.IsAdvertised(f.RolloutStatus)).ToList();
-        var plans = (await _catalog.ListPlansAsync(p.Code, ct)).Where(x => x.IsActive && x.IsPublic && !x.IsCustom).OrderBy(x => x.TierRank).ToList();
+        var allPlans = await _catalog.ListPlansAsync(p.Code, ct);
+        var plans = allPlans.Where(x => x.IsActive && x.IsPublic && !x.IsCustom).OrderBy(x => x.TierRank).ToList();
+        // Free trial terms (Phase 6.1): only when the product's trial policy is enabled; values come from the (never purchasable) trial plan.
+        var policy = _trials is null ? null : await _trials.GetPolicyAsync(p.Code, ct);
+        var trialPlan = policy is { IsEnabled: true } ? allPlans.FirstOrDefault(x => x.Key == policy.PlanKey && x.IsActive && !x.IsPublic) : null;
         var prices = await _catalog.ListPlanPricesAsync(plans.Select(x => x.Id), ct);
-        var values = await _catalog.GetPlanValuesForPlansAsync(plans.Select(x => x.Id), ct);
+        var values = await _catalog.GetPlanValuesForPlansAsync(plans.Select(x => x.Id).Concat(trialPlan is null ? [] : [trialPlan.Id]), ct);
+        Dictionary<string, object> Entitlements(Guid planId) => features.ToDictionary(
+            f => FeatureKeys.Short(p.Code, f.Key),
+            f =>
+            {
+                var raw = values.FirstOrDefault(v => v.PlanId == planId && string.Equals(v.FeatureKey, f.Key, StringComparison.OrdinalIgnoreCase)).ValueJson;
+                var v = EntitlementValue.Parse(raw);
+                return (object)new
+                {
+                    type = f.ValueType,
+                    enabled = f.ValueType == FeatureValueType.Boolean ? v.Enabled == true : v.IsUnlimited || v.Limit > 0,
+                    limit = f.ValueType == FeatureValueType.Boolean || v.IsUnlimited ? null : v.Limit,
+                    unlimited = v.IsUnlimited,
+                    unit = f.Unit,
+                    rollout = f.RolloutStatus,
+                };
+            });
         var now = DateTimeOffset.UtcNow;
 
         var addons = (await _catalog.ListAddonsAsync(p.Code, ct)).Where(a => a.IsActive && a.IsPublic).ToList();
@@ -58,23 +83,18 @@ public class BillingCatalogController : ControllerBase
                     .Where(x => x.PlanId == plan.Id && x.IsActive && x.IsPublic && x.EffectiveFrom <= now && (x.EffectiveTo is null || x.EffectiveTo > now))
                     .GroupBy(x => (x.BillingInterval, x.Currency)).Select(g => g.OrderByDescending(x => x.Version).First())
                     .Select(x => new { interval = x.BillingInterval, currency = x.Currency, amountMinor = x.UnitAmountMinor, version = x.Version, purchasable = x.StripePriceId is not null }),
-                entitlements = features.ToDictionary(
-                    f => FeatureKeys.Short(p.Code, f.Key),
-                    f =>
-                    {
-                        var raw = values.FirstOrDefault(v => v.PlanId == plan.Id && string.Equals(v.FeatureKey, f.Key, StringComparison.OrdinalIgnoreCase)).ValueJson;
-                        var v = EntitlementValue.Parse(raw);
-                        return (object)new
-                        {
-                            type = f.ValueType,
-                            enabled = f.ValueType == FeatureValueType.Boolean ? v.Enabled == true : v.IsUnlimited || v.Limit > 0,
-                            limit = f.ValueType == FeatureValueType.Boolean || v.IsUnlimited ? null : v.Limit,
-                            unlimited = v.IsUnlimited,
-                            unit = f.Unit,
-                            rollout = f.RolloutStatus,
-                        };
-                    }),
+                entitlements = Entitlements(plan.Id),
             }),
+            trial = trialPlan is null ? null : new
+            {
+                durationDays = policy!.DurationDays,
+                requiresCard = false,
+                autoRenews = false,
+                requiresVerifiedEmail = policy.RequireVerifiedEmail,
+                // Allowances cover the WHOLE trial (not per month).
+                allowancesCoverWholeTrial = true,
+                entitlements = Entitlements(trialPlan.Id),
+            },
             addons = addons.Select(a => new
             {
                 code = a.Code,
