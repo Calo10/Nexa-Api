@@ -153,6 +153,17 @@ For **live**, see `production-readiness-checklist.md` §4 (not executed).
 3. A restricted Customer Portal configuration: payment methods, billing details, invoices and cancellation; **no subscription update**. Set `PortalConfigurationId`.
 4. Deliver one Stripe test event and check `GET /v1/admin/billing/webhooks/events`.
 
+### 5.1 Public webhook endpoint and API version gate (Phase 9.1; not executed in Phase 8)
+
+Open production gate. Phase 7.1 validated genuine Stripe test events forwarded **through the Stripe CLI**; that is not delivery to a public endpoint. The events carried `api_version` `2018-02-06` (the account default, which is what the CLI forwards) while the SDK is pinned to `2025-12-15.clover`. Nexa processes them because it re-reads authoritative state from Stripe, but production must not depend on that.
+
+1. **Create the endpoint with an explicit version.** Create it through the Stripe API or Dashboard with `api_version = 2025-12-15.clover` (the version the SDK is pinned to), the URL `https://<nexa-api>/v1/integrations/stripe/webhook`, and the event list from `stripe-setup-checklist.md` §1. An endpoint created without a version uses the account default (`2018-02-06`). Do this first in **test mode** against the deployed dev App Service, then repeat in live mode.
+2. **Secrets.** Each mode has its own signing secret (`whsec_…`). Store it in Key Vault as `Billing__Stripe__WebhookSecret` for that environment only. Never reuse the CLI listener secret, never commit it, never paste it in a ticket.
+3. **Direct delivery check (dev App Service, test mode).** From the Stripe test dashboard "Send test webhook" and from one real Checkout in test mode, then read `GET /v1/admin/billing/webhooks/events`: the row must be `processed`, `livemode` false, and `api_version` equal to `2025-12-15.clover`. Check signature rejection (a bad secret answers 400) and idempotency (resend the same event: one row, no second effect).
+4. **Live mode.** Only after the above, with `Billing__Stripe__AllowLiveMode=true` set in production only. Repeat step 1 with the live endpoint, send one live-mode event of a harmless type, confirm `livemode` true and `api_version` as pinned.
+5. **Evidence label.** Record the result as class **WD** (actual delivery to a public endpoint) in `cross-product-acceptance-matrix.md`; until then the status is "CLI forwarding only".
+6. **Rollback.** Disable the endpoint in Stripe (events queue and can be resent) and keep the previous secret until the new one is confirmed.
+
 ## 6. Smoke test after each environment (read-mostly)
 
 * Nexa-Api:

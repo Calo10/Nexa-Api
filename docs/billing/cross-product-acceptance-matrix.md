@@ -161,3 +161,25 @@ Details: `phase-7-integration-report.md` §12. Screenshots are kept locally in t
 | Regression (§18) | Nexa-Api 267 (+7 environment-gated skips), Leadsphere-Api 325, Prospecting 48, Nexthire-Api 485, Messenger 25, Document 18, NexaAdminApi 12, LS-Web 26 (ESLint 0 errors), Nexa-Web 32, NH-Web 11; every build green | ✅ | U, M |
 
 **Known, pre-existing, not from Phase 7.1:** NextHire-Web logs a React duplicate-key warning in the branding palette (`#00D9A3`); LS-Web has 32 ESLint warnings (so `--max-warnings 0` still fails); the 200 path of `/api/org/users/me` is covered by Nexthire-Api unit tests only (no QA user with real NextHire membership exists in the dev data).
+
+## 11. Phase 8 re-validation (2026-12-07), after synchronization with `develop`
+
+`develop` did not move in any repository (every canonical branch is 0 commits behind), so Phase 8 re-validated the same code plus the only functional change, migration 012 (AI Boost 5M $29). Database: NexaCoreDB-dev and NexthireDB-dev / LeadsphereDB-dev; Stripe **test mode** only.
+
+| Area | Test | Result | Class |
+|---|---|---|---|
+| Migration 012 | Applied to dev twice (idempotent): v3 $29 active, v1 $19 and v2 $25 closed and kept, 15M / 50M / 100M untouched, 0 public plans and add-ons | ✅ | DB |
+| Stripe test price | Catalog sync dry run showed exactly one creation; the real run created the $29 price (livemode false) | ✅ | SE |
+| Unit and integration suites | Nexa-Api 267 + **the 7 previously skipped integration tests run against dev: 7/7**; Leadsphere-Api 325; Prospecting 48; Nexthire-Api 485; Messenger 25; Document 18; NexaAdminApi 12; LS-Web 26 (ESLint 0 errors, 32 pre-existing warnings, none added); Nexa-Web 32; NH-Web 11; all builds green | ✅ | U, M, DB |
+| Cross-product (`p7_xprod.py`) | Organizations A–G, isolation, concurrency, independent lifecycles, duplicates, out-of-order events | **68/68** | SE+MF, DB |
+| LeadSphere acceptance (`ls7_accept.py`) | Now asserts AI Boost 5M bought at **$29, price version 3**, tokens exactly 1:1, expiry, refund, trial conversion | **52/52** | SE+MF, DB |
+| Enterprise (`agreement_e2e_v62.py`, run alone) | NextHire **61/61**, LeadSphere **63/63** (including preview, acknowledgement gate and the synthetic first-year case; EX2 untouched) | ✅ | SE+MF, DB |
+| Rollout modes (`p7_modes.py`) | Healthy Enforced 201; billing down: Enforced 503 (reads continue), ObserveOnly 201, Disabled 201 | **6/6** | DB |
+| Stripe CLI delivery (`p8_webhook_delivery.py`) | The Phase 7.1 checks plus **AI Boost 5M at $29 charged at the mapped Stripe price and 5,000,000 tokens granted only after the webhook**; negative controls (wrong secret, altered payload) rejected; refund revokes; duplicate replay once. Events again at `api_version` 2018-02-06 | **25/25** | CLI (+ MF for the replay) |
+| Browser, LeadSphere-Web | New-price and configuration-check suite 60/60 (5M shows $29, no superseded price on any Boost card, check is token-only, 0 searches); seven billing tabs for owner, member, Enterprise and trial personas 110/110 | ✅ | B, P |
+| Browser, NextHire-Web | Membership suite 55/55: LeadSphere-only org **403** (never 404); an isolated synthetic NextHire membership (marked `nh_users` row, removed afterwards) **200**; Settings no overflow at 320 / 375 / 390 / 768 / 1366. Billing tabs 40/40 | ✅ | B |
+| Browser, Nexa-Web | Console 61/61 (16 pages × en/es × desktop/mobile, AI Boost final prices, organization details); wizard 36/36 | ✅ | B |
+
+All browser checks ran in English and Spanish, desktop and mobile, with real sessions against the real local APIs. Total 362 browser checks. Data cleanup verified afterwards (0 organizations, users, customers; 0 public LeadSphere plans and add-ons; synthetic `nh_users` row removed).
+
+**Not executed in Phase 8 (explicit):** delivery to a public webhook endpoint (class **WD**; no deployment authorized), Stripe live, any production database step, any publication.

@@ -5,6 +5,12 @@
 * Production (Phase 9.1) needs the blockers in §1 closed.
 * Publication (Phase 9.3) additionally needs the owner decisions in §2.
 
+## Phase 8 status (2026-12-07)
+
+* Nine coordinated draft PRs target `develop` (see `phase-8-pr-coordination-report.md`); none is merged, nothing is deployed or published, production enforcement stays disabled.
+* Final commercial adjustment applied: AI Boost 5M **$29** (migration 012, unpublished). Professional / Business: prices and allowances unchanged by owner decision; margin issue (below the 75 % / 70 % subscription targets, **not** below 60 %) stays an open **commercial publication gate**.
+* Open production gates for Phase 9.1: public webhook endpoint with a pinned supported API version and direct-delivery verification (`production-deployment-runbook.md` §5.1), Stripe live configuration, production migrations 001–012, existing-customer dry run, credential rotation for the Document function history.
+
 ## 0. Three separate readiness verdicts (Phase 7.1 §22)
 
 | Dimension | Verdict (2026-12-06) | Meaning |
