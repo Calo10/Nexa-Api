@@ -11,6 +11,8 @@ public sealed record StripeLine(string PriceId, long Quantity);
 /// <summary>One subscription-schedule phase. The first phase starts at the schedule's current phase start; EndsAt null = open last phase.</summary>
 public sealed record StripePhaseSpec(DateTimeOffset? EndsAt, IReadOnlyList<StripeLine> Items, IReadOnlyList<string> CouponIds);
 
+public sealed record PaymentDispute(string Id, string Status);
+public sealed record PaymentLifecycle(string ChargeId, long AmountMinor, long AmountRefundedMinor, string? Currency, IReadOnlyList<PaymentDispute> Disputes);
 public sealed record StripeChangePreview(long AmountDueMinor, string Currency, DateTimeOffset? NextPaymentAttempt, IReadOnlyList<(string Description, long AmountMinor)> Lines);
 
 /// <summary>Thin, mockable wrapper over the Stripe API (one place to audit every outbound call).</summary>
@@ -29,6 +31,8 @@ public interface IStripeGateway
     Task<Session> GetCheckoutSessionAsync(string sessionId, CancellationToken ct);
     Task<Charge> GetChargeAsync(string chargeId, CancellationToken ct);
     Task<Dispute> GetDisputeAsync(string disputeId, CancellationToken ct);
+    /// <summary>Authoritative payment state of a PaymentIntent (refunds and disputes), independent of webhook arrival order; null when Stripe has no charge for it.</summary>
+    Task<PaymentLifecycle?> GetPaymentLifecycleAsync(string paymentIntentId, CancellationToken ct);
     Task<Subscription> ChangeSubscriptionPriceAsync(string subscriptionId, string itemId, string newPriceId, string prorationBehavior, string idempotencyKey, CancellationToken ct);
     Task<StripeChangePreview> PreviewChangeAsync(string customerId, string subscriptionId, string itemId, string newPriceId, string prorationBehavior, CancellationToken ct);
     /// <summary>Invoice preview of adding, re-quantifying or removing (quantity 0) one recurring add-on item. Changes nothing.</summary>
@@ -166,6 +170,16 @@ public class StripeGateway : IStripeGateway
     public Task<Charge> GetChargeAsync(string chargeId, CancellationToken ct) => new ChargeService(Client).GetAsync(chargeId, null, null, ct);
 
     public Task<Dispute> GetDisputeAsync(string disputeId, CancellationToken ct) => new DisputeService(Client).GetAsync(disputeId, null, null, ct);
+
+    public async Task<PaymentLifecycle?> GetPaymentLifecycleAsync(string paymentIntentId, CancellationToken ct)
+    {
+        var pi = await new PaymentIntentService(Client).GetAsync(paymentIntentId, new PaymentIntentGetOptions { Expand = new List<string> { "latest_charge" } }, null, ct);
+        var charge = pi.LatestCharge;
+        if (charge is null) return null;
+        var disputes = await new DisputeService(Client).ListAsync(new DisputeListOptions { PaymentIntent = paymentIntentId, Limit = 20 }, null, ct);
+        return new PaymentLifecycle(charge.Id, charge.Amount, charge.AmountRefunded, charge.Currency,
+            disputes.Data.Select(d => new PaymentDispute(d.Id, d.Status)).ToList());
+    }
 
     public Task<Subscription> ChangeSubscriptionPriceAsync(string subscriptionId, string itemId, string newPriceId, string prorationBehavior, string idempotencyKey,
         CancellationToken ct) =>
