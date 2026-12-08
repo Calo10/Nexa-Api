@@ -142,6 +142,7 @@ public class AuthService : IAuthService
 
         // Consume magic link
         await _authRepository.ConsumeMagicLinkAsync(magicLink.Id, cancellationToken: cancellationToken);
+        await _authRepository.MarkEmailVerifiedAsync(userId, cancellationToken);
 
         await TryAcceptPendingInvitesAsync(userId, user, cancellationToken);
 
@@ -464,6 +465,7 @@ public class AuthService : IAuthService
         var now = Sql.UtcNow;
         await _authRepository.UpdatePasswordAsync(resetToken.UserId, passwordHash, now, cancellationToken: cancellationToken);
         await _authRepository.ConsumePasswordResetTokenAsync(resetToken.Id, cancellationToken: cancellationToken);
+        await _authRepository.MarkEmailVerifiedAsync(resetToken.UserId, cancellationToken);
 
         _logger.LogInformation("Password reset completed successfully for user {UserId}", user.Id);
     }

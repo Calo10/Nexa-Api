@@ -5,6 +5,8 @@ public interface IFeaturesRepository
     Task<SubscriptionRecord?> GetSubscriptionForOrgAsync(Guid orgId, CancellationToken cancellationToken = default);
     Task<PlanRecord?> GetPlanByKeyAsync(string planKey, CancellationToken cancellationToken = default);
     Task<List<PlanFeatureRecord>> GetPlanFeaturesAsync(Guid planId, CancellationToken cancellationToken = default);
+    /// <summary>Per-product subscriptions of the org (dbo.product_subscriptions). Throws SqlException 208 if the table does not exist yet.</summary>
+    Task<List<ProductSubscriptionRecord>> GetProductSubscriptionsForOrgAsync(Guid orgId, CancellationToken cancellationToken = default);
     Task<List<OrgFeatureOverrideRecord>> GetOrgFeatureOverridesAsync(Guid orgId, CancellationToken cancellationToken = default);
 }
 
@@ -33,6 +35,12 @@ public record SubscriptionRecord(
     DateTimeOffset? CanceledAt,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt
+);
+
+public record ProductSubscriptionRecord(
+    string ProductKey,
+    Guid PlanId,
+    string Status
 );
 
 public record PlanFeatureRecord(

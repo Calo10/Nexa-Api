@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using NexaApi.Data;
+using NexaApi.Billing;
 using NexaApi.Services;
 using System.Text;
 
@@ -65,6 +66,9 @@ builder.Services.AddScoped<IMembersService, MembersService>();
 builder.Services.AddScoped<IInvitesService, InvitesService>();
 builder.Services.AddScoped<IBillingService, BillingService>();
 builder.Services.AddScoped<IFeaturesService, FeaturesService>();
+
+// Centralized billing & subscriptions module (Billing/): catalog, entitlements, metering, Stripe.
+builder.Services.AddNexaBilling(builder.Configuration);
 
 // Configure JWT Authentication
 var jwtSettings = builder.Configuration.GetSection("JwtSettings");
@@ -148,6 +152,13 @@ builder.Services.AddAuthentication(options =>
         },
         OnMessageReceived = context =>
         {
+            // Organization JWTs are never valid on the billing administration API (platform-admin tokens are handled by their own scheme).
+            if (context.Request.Path.StartsWithSegments("/v1/admin/billing"))
+            {
+                context.NoResult();
+                return Task.CompletedTask;
+            }
+
             // Skip JWT processing for Stripe webhook endpoint (Stripe doesn't send Authorization headers)
             var path = context.HttpContext.Request.Path.Value ?? "";
             if (path.Contains("/webhooks/stripe", StringComparison.OrdinalIgnoreCase))
@@ -191,7 +202,9 @@ builder.Services.AddCors(options =>
 {
     options.AddDefaultPolicy(policy =>
     {
-        policy.WithOrigins("http://localhost:5000")
+        // Extra origins (e.g. the Nexa admin console) come from configuration: Cors:AllowedOrigins.
+        var extraOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
+        policy.WithOrigins(new[] { "http://localhost:5000" }.Concat(extraOrigins).ToArray())
               .AllowAnyMethod()
               .AllowAnyHeader()
               .AllowCredentials();
@@ -199,6 +212,8 @@ builder.Services.AddCors(options =>
 });
 
 var app = builder.Build();
+
+app.UseNexaBillingCorrelation();
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
@@ -222,6 +237,7 @@ app.UseRouting();
 
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseNexaBillingRateLimits();
 
 app.MapControllers();
 
