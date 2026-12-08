@@ -166,6 +166,7 @@ public class BillingCatalogRepository
     public async Task<PlanPriceRow> CreatePlanPriceVersionAsync(Guid planId, string planKey, string interval, string currency, long amountMinor,
         bool isPublic, string? stripePriceId, CancellationToken ct)
     {
+        currency = NexaApi.Billing.Domain.BillingCurrency.Require(currency);
         using var c = _db.CreateConnection();
         await c.OpenAsync(ct);
         using var tx = c.BeginTransaction(System.Data.IsolationLevel.Serializable);

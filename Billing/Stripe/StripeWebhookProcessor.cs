@@ -77,6 +77,16 @@ public class StripeWebhookProcessor
                 BillingMetrics.Webhook(stripeEvent.Type, "ignored_live");
                 return new WebhookOutcome("ignored", "live mode disabled", null);
             }
+            // USD-only: an event denominated in another currency is stored for investigation but never processed (no entitlement, credit, invoice or
+            // subscription change, no reinterpretation of minor units). Returning 2xx avoids an endless Stripe retry of a permanent incompatibility.
+            var foreign = ForeignCurrency(stripeEvent);
+            if (foreign is not null)
+            {
+                _logger.LogError("Stripe event {EventId} ({Type}) is denominated in {Currency}, not USD: stored as ignored for review", stripeEvent.Id, stripeEvent.Type, foreign);
+                await _store.CompleteAsync(row.Id, "ignored", null, $"unsupported_currency:{foreign}", ct);
+                BillingMetrics.Webhook(stripeEvent.Type, "unsupported_currency");
+                return new WebhookOutcome("ignored", $"unsupported_currency:{foreign}", null);
+            }
             var outcome = await DispatchAsync(stripeEvent, ct);
             await _store.CompleteAsync(row.Id, outcome.Status, outcome.OrgId, outcome.Note, ct);
             BillingMetrics.Webhook(stripeEvent.Type, outcome.Status);
@@ -91,6 +101,21 @@ public class StripeWebhookProcessor
             activity?.SetStatus(System.Diagnostics.ActivityStatusCode.Error, ex.GetType().Name);
             throw;
         }
+    }
+
+    /// <summary>The currency of the money-bearing object of the event when it is not USD; null for USD or for events without a currency.</summary>
+    internal static string? ForeignCurrency(Event e)
+    {
+        var currency = e.Data?.Object switch
+        {
+            global::Stripe.Checkout.Session s => s.Currency,
+            Invoice i => i.Currency,
+            Charge c => c.Currency,
+            Dispute d => d.Currency,
+            Subscription sub => sub.Currency,
+            _ => null,
+        };
+        return string.IsNullOrWhiteSpace(currency) || NexaApi.Billing.Domain.BillingCurrency.IsUsd(currency) ? null : currency.ToUpperInvariant();
     }
 
     private async Task<WebhookOutcome> DispatchAsync(Event e, CancellationToken ct)
