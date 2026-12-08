@@ -3,7 +3,7 @@
 Central inventory of every repository taking part in centralized billing (subscriptions, entitlements, Stripe, AI consumption and product billing integration).
 **Update this file at the end of every implementation phase.**
 
-* **Last update:** 2026-12-06. Phase 7.1: final release blockers and acceptance (research accounting bypass closed, AI Boost v3 prices, Enterprise entitlement preview and acknowledgement, bounded SQL read retry, NextHire fixes, LS-Web ESLint, genuine Stripe CLI webhook delivery). Nothing published, no PR, no deployment. Phase 8 not started and waiting for explicit product owner authorization.
+* **Last update:** 2026-12-07. **Phase 8: nine coordinated draft PRs into `develop`** (`phase-8-pr-coordination-report.md`), AI Boost 5M final price $29 (migration 012, unpublished), no merge, no deployment. Previous update 2026-12-06. Phase 7.1: final release blockers and acceptance (research accounting bypass closed, AI Boost v3 prices, Enterprise entitlement preview and acknowledgement, bounded SQL read retry, NextHire fixes, LS-Web ESLint, genuine Stripe CLI webhook delivery). Nothing published, no PR, no deployment. Phase 8 not started and waiting for explicit product owner authorization.
 * **Canonical branch:** `feature/nexa-billing-integration`, in every affected repository.
 
 ## 1. Git rules (all remaining billing phases)
@@ -155,6 +155,22 @@ Canonical branch `feature/nexa-billing-integration` created from `develop` in ea
 | Leadsphere-Prospecting, Nexa-Messenger-Function, Nexa-Document-Function | unchanged (`10c5255`, `e29b5dd`, `d12ec33`) | none (regression only) | 48 / 25 / 18 |
 
 New configuration (names only): `SqlResilience__*` (NexaAdminApi), `SearchConfigValidation__*` (Leadsphere-Api). Details in `production-deployment-runbook.md` §4.
+
+### 2.8 Phase 8 pull requests (2026-12-07)
+
+| Repository | PR | Draft | Head at creation |
+|---|---|---|---|
+| Nexa-Api | https://github.com/Calo10/Nexa-Api/pull/4 | yes | branch head (docs commits keep updating it) |
+| Nexa-Web | https://github.com/Calo10/Nexa-Web/pull/1 | yes | `10eca57` |
+| Nexthire-Api | https://github.com/Calo10/Nexthire-Api/pull/54 | yes | `6326c2e` |
+| Nexthire-Web | https://github.com/Calo10/Nexthire-Web/pull/50 | yes | `73d9911` |
+| Leadsphere-Api | https://github.com/Calo10/Leadsphere-Api/pull/17 | yes | `956cc77` |
+| Leadsphere-Web | https://github.com/Calo10/Leadsphere-Web/pull/24 | yes | `a3ff5fa` |
+| Leadsphere-Prospecting | https://github.com/Calo10/Leadsphere-Prospecting/pull/18 | yes | `10c5255` |
+| Nexa-Messenger-Function | https://github.com/Calo10/Nexa-Messenger-Function/pull/35 | yes | `e29b5dd` |
+| Nexa-Document-Function | https://github.com/Calo10/Nexa-Document-Function/pull/13 | yes | `d12ec33` |
+
+The repository commit ids in §2.7 are unchanged by Phase 8 except Nexa-Api (documentation and migration 012). Migration 012 is listed in §3.
 
 ### 2.6 Repositories not modified yet
 
@@ -343,3 +359,4 @@ Before integrating, check that all repositories agree on API contracts (`docs/bi
 | 2026-12-06 | 6.2 LeadSphere commercial finalization & acceptance | Nexa-Api, Nexa-Web, Leadsphere-Api, Leadsphere-Prospecting, Leadsphere-Web | Nexa-Api 0bed1ee, 6a930f9 + this docs commit; Nexa-Web 8388810; Leadsphere-Api ae0df50; Prospecting 10c5255; Leadsphere-Web 88bfdbb, 68238b6, b11d790 | Script 009 applied to dev only. Approved matrix and prices, actual tokens 1:1, weekly monitoring, AI search default, classic separated, bounded discovery recovery, admin credit terms. Enterprise regression 55/55; regression suites green; browser QA (owner / member, desktop / mobile, en / es) found and fixed terminology, trial overview and pricing issues. **Not publishable yet** (§5 item 15) |
 | 2026-12-06 | 7 Cross-product integration & regression | Nexa-Api, Nexa-Web, Leadsphere-Api, Leadsphere-Web, Nexthire-Api, Nexa-Document-Function (Prospecting, Nexthire-Web, Messenger: regression only) | Nexa-Api e20a0f4 + this docs/ops commit; Nexa-Web 5f006b8; Leadsphere-Api 5f514c7; Leadsphere-Web 1ed199a, 0da5322; Nexthire-Api 9ea65bf, 71384a4; Document d12ec33 | Script 010 (AI Boost v2 versioned prices $25/$75/$249/$499, never mutating v1) and publish guard for planned features; shared client 1.2.0 everywhere; search packs with en/es restrictions; 1,008-combination margin regression; A–G 68/68, Enterprise 53/53 + 55/55, modes 6/6, guard 4/4, browser LS 110/110, NH 40/40, console 63/63; runbooks, ObserveOnly plan, customer migration plan, PR plan; read-only ops SQL. Nothing published, nothing deployed, no merge |
 | 2026-12-06 | 7.1 Final release blockers & acceptance | Nexa-Api, Nexa-Web, Leadsphere-Api, Leadsphere-Web, Nexthire-Api, Nexthire-Web (Prospecting, Messenger, Document: regression only) | Nexa-Api f8b4c25, cfde6ee + this docs commit; Nexa-Web b2244c6, 4a0b858, 10eca57; Leadsphere-Api e2b08c6, 956cc77; Leadsphere-Web a3ff5fa; Nexthire-Api 6326c2e; Nexthire-Web 73d9911 | Research bypass closed; AI Boost v3 prices; Enterprise preview and acknowledgement; SQL read retry; NextHire 403 and mobile overflow; LS-Web ESLint; genuine Stripe CLI webhook delivery 21/21; technical readiness ✅, commercial ❌ (Professional and Business margin), enforcement ❌. Nothing published. Phase 8 not started |
+| 2026-12-07 | 8 Coordinated pull requests | Nexa-Api (migration 012 + docs); the other eight repositories unchanged | Nexa-Api 5ad2e29 and later docs commits; PRs #4, #1, #54, #50, #17, #24, #18, #35, #13 | Nine draft PRs into `develop`; AI Boost 5M $29 (new immutable version, Stripe test price, unpublished); the 7 skipped Nexa-Api integration tests run 7/7 against dev; Phase 7.1 acceptance rerun green; 362 browser checks; no merge, no deployment, no publication. Commercial gate (Professional / Business below the 75 % / 70 % subscription targets) still open |

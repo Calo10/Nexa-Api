@@ -146,3 +146,7 @@ The three orders are not identical.
 | Nexa-Document-Function | Nexa-Api (metering) | Nexthire-Api | Table Storage `BillingUsageRecords` (on demand) | `DocumentBilling__*`, `NexaBilling__*` | Backward compatible. **Secrets exist in the repository history** (manifest §5): rotate before production |
 
 Shared client: `libs/Nexa.Billing.Client` is vendored at version 1.2.0 with identical source in Leadsphere-Api, Leadsphere-Prospecting, Nexthire-Api and Nexa-Document-Function (verified in Phase 8; there is no package to publish first).
+
+### 8.5 Pull requests created
+
+Nexa-Api #4, Nexa-Web #1, Nexthire-Api #54, Nexthire-Web #50, Leadsphere-Api #17, Leadsphere-Web #24, Leadsphere-Prospecting #18, Nexa-Messenger-Function #35, Nexa-Document-Function #13 (URLs and state in `phase-8-pr-coordination-report.md`). All drafts, `feature/nexa-billing-integration` → `develop`, mergeable, no CI configured, nothing merged.
