@@ -256,8 +256,7 @@ Also `BillingEnforcement__Mode` (`Disabled` / `ObserveOnly` / `Enforced`), `Bill
    * Nexa-Api and Nexthire-Api now contain billing code and documentation (no secrets: they come from configuration).
    * **Decision needed:** whether they should be private before the integration. Visibility was not changed.
 3. **NextHire organizations without a NextHire subscription in Nexa** (or with only a legacy onboarding / Core HR plan) would be blocked in `Enforced` mode.
-   * **Decision needed:** a commercial mapping per organization (`legacy-migration.md`) before `Enforced` in QA or production.
-   * Use the NextHire reconciliation dry run to list them.
+   * **Superseded (2026-12-08):** there are no active customers, so no commercial mapping or migration is required. Such organizations are internal or test organizations and receive test subscriptions when needed.
 4. **Read-only policy:** Nexa defines access levels, but no explicit product read-only policy.
    * NextHire implements a conservative, configurable one: restricted access blocks paid creation and keeps reads, edits and exports.
    * Confirm it commercially.

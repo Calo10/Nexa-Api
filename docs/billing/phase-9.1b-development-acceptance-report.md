@@ -1,6 +1,6 @@
-# Phase 9.1.B: development deployment and acceptance (interim report)
+# Phase 9.1.B: development deployment and acceptance (continuation report)
 
-**Date:** 2026-12-08. **Status: INCOMPLETE.** Phase 9.1.B is not finished. This report records what was verified against the real Azure development deployment, what was not executed and the findings. Nothing was deployed to production, nothing was published, Stripe live was not used, no real customer was charged, and `main` and `master` were not touched.
+**Date:** 2026-12-08. **Status: INCOMPLETE** (sections 9 to 16 record the continuation; sections 1 to 8 are the earlier interim state and are partly superseded). Phase 9.1.B is not finished. This report records what was verified against the real Azure development deployment, what was not executed and the findings. Nothing was deployed to production, nothing was published, Stripe live was not used, no real customer was charged, and `main` and `master` were not touched.
 
 ## 1. Merged pull requests (9.1.A verification)
 
@@ -67,3 +67,72 @@ Browser acceptance on the deployed web applications (all roles, languages and vi
 ## 8. Remaining production gates
 
 All of the Phase 9.1.C and 9.1.D gates remain open, plus the commercial publication gate (Professional and Business subscription margins below the 75 percent monthly and 70 percent annual targets; they remain above 60 percent). Default rollout mode remains `Disabled` and no commercial offering is published.
+
+## 9. Continuation: corrective PRs and current deployment
+
+| PR | Content | State |
+|---|---|---|
+| Nexa-Api 5 | Invoice product backfill (`BackfillInvoiceProductAsync`) | merged `9fedff2` |
+| Nexa-Api 7 | **USD-only**: `BillingCurrency` guards (catalog, add-ons, Stripe prices and coupons, agreements), `AdaptivePricing.Enabled=false` on subscription and payment sessions, foreign-currency webhook events stored as `ignored` (`unsupported_currency:XXX`) with 2xx | merged |
+| Nexa-Api 8 | Dispute and refund lifecycle: after a grant, `ReconcilePaymentAsync` reads the PaymentIntent, charge refunds and disputes from Stripe and applies them, also on duplicate deliveries (fixes dispute-before-grant ordering) | merged `713f3b1` |
+| Nexa-Api 6 | This documentation | **draft, open** |
+
+`nexa-api-dev` runs `713f3b1` (Release-16). Stripe test webhook `we_1UkPpLEz6lKq3p4rxCMLNQUH` is enabled and had no pending events; the old endpoint is disabled, not deleted. The 401 historical failed events were not replayed.
+
+## 10. USD-only evidence (Stripe test mode, real Checkout)
+
+| Payment scenario | Checkout currency | Payment currency | Invoice currency | Adaptive Pricing | Result |
+|---|---|---|---|---|---|
+| NextHire and LeadSphere subscriptions (4 sessions), billing address Costa Rica | usd | usd | usd | disabled (`adaptive_pricing.enabled=false`) | pass |
+| AI Boost purchases (2 sessions), billing address Costa Rica | usd | usd | usd | disabled | pass |
+| Enterprise private checkout (agreement) | usd | usd | usd | disabled | pass (earlier run) |
+| Foreign-currency webhook event | n/a | n/a | n/a | n/a | stored as ignored, 2xx, never dispatched (unit tests) |
+| Search packs, e-mail packs, extra users, refunds in USD, portal payment flows | not run | not run | not run | not run | **pending** |
+
+No currency conversion object and no currency selector appeared in any session. **The Stripe account-level Adaptive Pricing setting was not changed; the owner must verify it in the Dashboard before live** (T16).
+
+## 11. Browser acceptance on the deployed applications
+
+LeadSphere 134 of 134 and NextHire 92 of 92: every billing tab, English and Spanish, desktop and mobile, owner, billing administrator and member, trial, Enterprise ($1,500 to $2,000 schedule), NextHire-only organization, prices, no cost leaks, no non-USD value, 13 to 14 product pages per app. Product workflows (create jobs, move candidates, run a prospect search, send campaigns, agents, messaging, document analysis) were **not** driven through the browser.
+
+## 12. Customer Portal
+
+15 of 15 per product: the real Stripe portal opens for owner and billing administrator; payment methods and invoice history only (no cancel, no plan change); invoices in USD; return link goes back to the originating product; member gets 403; an organization without a Stripe customer gets no session. Portal configuration is the restricted dev one.
+
+## 13. Rollout modes on the deployed product APIs
+
+26 of 28 plus 6 of 6 after repeating with fresh organizations (the two failures were a test design error: the organization already exceeded the limit from earlier modes).
+
+| Mode | Result |
+|---|---|
+| Disabled | never blocks |
+| ObserveOnly | never blocks, over the limit or without a subscription |
+| Enforced | first create within limit allowed; over limit 402 `BILLING_CAPACITY_EXCEEDED`; no plan 402 `BILLING_SUBSCRIPTION_REQUIRED`; reads stay 200 |
+| Nexa outage | Enforced: 503 `BILLING_SERVICE_UNAVAILABLE` for creates, reads work; ObserveOnly and Disabled do not block |
+
+Not verified: the ObserveOnly "would deny" log line (the product APIs have no Application Insights connection). All settings were restored; the mode is unset (Disabled).
+
+## 14. Azure Functions
+
+| Component | Azure resource | Deployed commit | Configuration status | Acceptance status | Remaining blocker |
+|---|---|---|---|---|---|
+| Document | `nexa-documents-function-dev` (Flex Consumption, Linux, net8) | `57e6539`, deployed manually with zip deploy (no develop workflow exists) | `NexaBilling__BaseUrl`, nexthire service key, `DocumentBilling__Mode=Disabled` | 10 of 10 (ObserveOnly no deduction; Enforced charged 277 actual tokens, reservation committed, re-analysis cached with no second charge; no subscription 402; Nexa outage 503 and no charge; Disabled works) | none for billing; synthetic blobs and table rows remain (no delete endpoint) |
+| Prospecting | `leadsphere-prospecting-function-dev` | `84aa733` | `NexaBilling__BaseUrl`, LeadSphere service key, product `leadsphere`, `BillingEnforcement__Mode=Disabled` | Enforced, bounded real research: each run consumed exactly 1 search plus actual tokens (2,260 and 3,300); delete and recreate did not bypass accounting; no open reservation or duplicate confirmation; no subscription 402 | `POST /api/searches/validate-config` returns 502 `config_validation_unavailable` even with billing Disabled (cause unknown, no telemetry); `SignalJobsQueueName` points to `leadsphere-signal-jobs-prod`, which does not exist, so signal and weekly monitoring were not tested |
+| Messenger | `nexa-messenger-function-dev` | `44a358d` | none needed (callers reserve and confirm) | read-only: root 200, unknown message id 404 | provider path not tested: the e-mail worker is enabled and there is no SendGrid or Twilio sandbox, so any accepted send is real |
+
+Early deployment of Messenger and Prospecting (before Nexa-Api): no failure found; telemetry is sparse, so this is **not conclusive**.
+
+## 15. Findings
+
+1. `validate-config` 502 in dev (above); not billing related; covered only by unit tests for accounting.
+2. Prospecting dev signal queue name misconfigured (the dev function points to a prod-named queue that does not exist). A prod queue `leadsphere-signal-jobs-prod` also does not exist; creating it is a new Azure resource and needs approval.
+3. Service Bus `nexa-messenger` is shared by dev and prod. Old dead letters: discovery dev 6, discovery prod 11 (August). Not touched.
+4. `ai_model_pricing` appears to show every model twice (not investigated).
+5. `leadsphere-api-dev` and `nexthire-api-dev` have no Application Insights connection, so monitoring of those two apps is unavailable.
+6. `LeadsphereDB-dev` holds internal data of an organization that does not exist in `NexaCoreDB-dev`. It is preserved; as an internal/test organization it can receive a test subscription if wanted.
+7. Document Function secrets in git history: see `credential-rotation-plan.md`.
+8. NexaAdminApi hosting and Nexa-Web owner checklist: see `nexa-web-owner-deployment-checklist.md`.
+
+## 16. Remaining for 9.1.B
+
+Verify the PR 8 dispute and refund fix with real Stripe objects on Azure; repeat Enterprise and LeadSphere suites after the merges; remaining USD scenarios; Messenger provider path (needs controlled recipients or sandbox); product workflow browser tests; monitoring review; admin browser acceptance after the owner deploys Nexa-Web. Migration of existing customers is **not** a gate (no active customers). Production deployment, Stripe live and commercial publication remain unauthorized. Do not start 9.1.C without explicit authorization.
