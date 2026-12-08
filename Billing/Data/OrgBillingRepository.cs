@@ -114,7 +114,32 @@ public class OrgBillingRepository
                  SYSUTCDATETIME(), SYSUTCDATETIME())
             OUTPUT inserted.id;";
         using var c = _db.CreateConnection();
-        return await c.ExecuteScalarAsync<Guid>(new CommandDefinition(sql, w, cancellationToken: ct));
+        var id = await c.ExecuteScalarAsync<Guid>(new CommandDefinition(sql, w, cancellationToken: ct));
+        // Stripe delivers events asynchronously and out of order: an invoice (typically the first one of a Checkout) can be stored before this
+        // subscription is known, so it has no product. Attribute it now; invoices already attributed are never touched.
+        await BackfillInvoiceProductAsync(w.OrgId, w.StripeSubscriptionId, w.ProductKey, ct);
+        return id;
+    }
+
+    /// <summary>
+    /// Attributes to <paramref name="productKey"/> the invoices (and their stored billing events) of a Stripe subscription that were recorded
+    /// before the subscription existed locally. Idempotent; only rows with no product are updated; returns the number of invoices updated.
+    /// </summary>
+    public async Task<int> BackfillInvoiceProductAsync(Guid orgId, string? stripeSubscriptionId, string productKey, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(stripeSubscriptionId) || string.IsNullOrWhiteSpace(productKey)) return 0;
+        using var c = _db.CreateConnection();
+        return await c.ExecuteScalarAsync<int>(new CommandDefinition(@"
+            DECLARE @Fixed TABLE (stripe_invoice_id NVARCHAR(100));
+            UPDATE billing_invoices SET product_key = @ProductKey, updated_at = SYSUTCDATETIME()
+            OUTPUT inserted.stripe_invoice_id INTO @Fixed
+            WHERE org_id = @OrgId AND stripe_subscription_id = @SubscriptionId AND product_key IS NULL;
+            UPDATE e SET product_key = @ProductKey
+            FROM billing_events e
+            WHERE e.org_id = @OrgId AND e.product_key IS NULL AND e.type IN ('invoice.paid', 'invoice.payment_failed')
+              AND JSON_VALUE(e.data_json, '$.invoiceId') IN (SELECT stripe_invoice_id FROM @Fixed);
+            SELECT COUNT(*) FROM @Fixed;",
+            new { OrgId = orgId, SubscriptionId = stripeSubscriptionId, ProductKey = productKey }, cancellationToken: ct));
     }
 
     /// <summary>Manual subscriptions with a pending change or an ended contract.</summary>
