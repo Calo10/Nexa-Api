@@ -382,7 +382,7 @@ Script 011 is additive and idempotent, applied to dev only. Every run used marke
 | Dimension | Verdict | Why |
 |---|---|---|
 | **Technical** | ✅ Ready for coordinated PRs once the owner authorizes Phase 8 | Blockers T1–T15 closed; all suites green; evidence classes labelled |
-| **Commercial** | ❌ Not ready | Professional and Business miss the 60 % floor on the extreme path; the 5M Boost sits exactly at 60 %; nothing is published and publication needs explicit owner authorization |
+| **Commercial** | ❌ Not ready | Professional and Business fall below the approved subscription targets (75 % monthly, 70 % annual; not below 60 %) on the extreme path (Phase 8 wording correction); the 5M Boost sat exactly at 60 % at $25 (Phase 8 moved it to $29); nothing is published and publication needs explicit owner authorization |
 | **Enforcement** | ❌ Not ready | Enforced mode needs ObserveOnly evidence in production (≥ 14 days), the existing-customer migration dry run, a production webhook endpoint with a pinned API version, and live-mode Stripe setup |
 
 **Next step (not started):** Phase 8, coordinated PRs, only after explicit product owner authorization.

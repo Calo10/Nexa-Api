@@ -365,7 +365,7 @@ Unchanged commercial decisions: plan prices $79/$756, $199/$1908, $499/$4788; al
 
 | Pack | Price | Margin on chat mix | Margin on research mix | Margin at the $2/M ceiling | Result (≥ 60%) |
 |---|---|---|---|---|---|
-| AI Boost 5M | $25 | 88.0% | 62.0% | **60.0%** | ✅ (at the limit) |
+| AI Boost 5M | $25 (superseded by $29 in Phase 8, §14) | 88.0% | 62.0% | **60.0%** | ✅ (at the limit) |
 | AI Boost 15M | $79 | 88.6% | 63.9% | 62.0% | ✅ |
 | AI Boost 50M | $259 | 88.4% | 63.3% | 61.4% | ✅ |
 | AI Boost 100M | $519 | 88.4% | 63.4% | 61.5% | ✅ |
@@ -405,3 +405,26 @@ Alternative with prices unchanged: lower the token allowance so that the same pa
 ### 13.4 Configuration checks
 
 A check consumes tokens from the customer's allowance (≤ 2,200 per call at the 700-token output cap), never a search, and is rate limited to 30 per hour per organization: at most 21,600 calls a month, i.e. 47.5M tokens, at ≤ $0.60 per 1M on gpt-4o-mini ≈ $28.51 per month at the absolute cap. It draws from the customer's own allowance, so it exhausts the allowance rather than adding uncovered cost. Realistic use is a small fraction of that.
+
+## 14. Phase 8: final AI Boost 5M price ($29) and terminology (2026-12-07)
+
+**Owner decision (Phase 8).** AI Boost 5M changes from $25 to **$29**; 15M $79, 50M $259 and 100M $519 are unchanged. Subscription prices and token allowances are unchanged (Starter $79/$756 · 5M, Professional $199/$1,908 · 20M, Business $499/$4,788 · 60M, Enterprise custom). Implemented as an immutable price version by `scripts/billing/012-billing-leadsphere-ai-boost-5m-v3.sql`; the $25 version is closed and kept; existing purchases and balances keep the version they were bought at; the new price stays unpublished.
+
+### 14.1 Final AI Boost margins (token-only, reference cost $2.00 per 1M actual tokens)
+
+| Pack | Price | Token cost at reference | Token-only margin at the ceiling | Chat mix ($0.60/M) | Research mix ($1.90/M) | Result (≥ 60%) |
+|---|---|---|---|---|---|---|
+| AI Boost 5M | **$29** | $10 | **65.52%** | 89.66% | 67.24% | ✅ |
+| AI Boost 15M | $79 | $30 | 62.03% | 88.61% | 63.92% | ✅ |
+| AI Boost 50M | $259 | $100 | 61.39% | 88.42% | 63.32% | ✅ |
+| AI Boost 100M | $519 | $200 | 61.46% | 88.44% | 63.39% | ✅ |
+
+The token-only margin does not depend on utilization (tokens are consumed 1:1 at a constant cost per token), so the 25 / 50 / 75 / 100% sweep leaves these figures unchanged; utilization matters for the subscriptions (§13.2).
+
+**Other attributable direct cost, disclosed separately (not part of the approved threshold definition).** The threshold definition in this document shows card fees but does not deduct them. If the Stripe fee (2.9% + $0.30 per charge) were deducted from the margin at the ceiling rate, the packs would show: 5M **61.58%** (fee $1.14), 15M 58.75% (fee $2.59), 50M 58.37% (fee $7.81), 100M 58.51% (fee $15.35). The three larger packs would then fall below 60%. This is information for the owner's final commercial review, not a change to the approved thresholds.
+
+### 14.2 Terminology correction (Professional and Business)
+
+The extreme research-consumption margins for Professional (74.1% monthly, 67.6% annual) and Business (70.2% monthly, 62.8% annual) **do not fall below 60%**. They fall below the **approved subscription targets of 75% monthly and 70% annual** (the 60% threshold applies to add-ons). Earlier wording that said these plans "miss the 60% floor" was imprecise and is corrected in every document.
+
+**Status: not resolved.** The owner decided to keep the current prices and allowances and to evaluate actual usage during ObserveOnly. The issue stays documented as a **commercial publication gate** for Professional and Business. ObserveOnly results do not prove that the maximum permitted consumption is profitable: the owner makes the final commercial decision before publication. No weighted tokens, AI Credits, model multipliers or hidden limits are introduced.

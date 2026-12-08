@@ -37,7 +37,8 @@ Prepared in Phase 7 for Phases 9.1 to 9.3.
    * Products must never call a Nexa endpoint that no longer exists, so roll enforcement back first.
 4. **Database.**
    * The scripts are additive. Rolling back code does not require dropping objects. Do **not** drop billing tables that hold Stripe-linked data.
-   * Catalog seed scripts 007–011 have a rollback note in their header for dev; in production, unpublish instead of deleting.
+   * Catalog seed scripts 007–012 have a rollback note in their header for dev; in production, unpublish instead of deleting.
+   * **Script 012 (AI Boost 5M $29).** Same rule as 011: price versions are immutable and purchases keep the price they were bought at. To return to $25, add a new version at $25 (or reopen the closed one only if no grant or checkout references the $29 row). Nothing is published, so no customer saw the price.
    * **Script 011 (AI Boost v3).** Price versions are immutable and purchases keep the price they were bought at. To go back to the v2 prices, add a new version with the old amounts (or reopen v2 only if no grant or checkout references v3). Never delete a price that a `credit_grants` or checkout row references.
    * Restoring a backup is the last resort, and it needs owner approval: it loses Stripe-synchronized state. After any restore, replay webhooks from Stripe for the gap.
 

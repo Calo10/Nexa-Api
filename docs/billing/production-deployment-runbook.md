@@ -36,6 +36,7 @@ Use it together with:
 | `009-billing-leadsphere-commercial-final.sql` | 6.2 | seed (approved matrix, search-pack price v2) | header of the script | dev |
 | `010-billing-leadsphere-ai-boost-v2.sql` | 7 | seed (AI Boost price v2 $25 / $75 / $249 / $499, search-pack restriction text) | header of the script | dev |
 | `011-billing-leadsphere-ai-boost-v3.sql` | 7.1 | seed (AI Boost final price v3 **$25 / $79 / $259 / $519**; closes v2, never mutates it) | header of the script: reopen v2, delete unreferenced v3 rows, archive their Stripe test prices | dev (applied twice: idempotent) |
+| `012-billing-leadsphere-ai-boost-5m-v3.sql` | 8 | seed (AI Boost 5M final price **$29**: closes the $25 version, adds an immutable new one; 15M / 50M / 100M untouched) | header of the script: reopen the closed $25 row, delete the $29 row only if unreferenced, archive its Stripe price | dev (see the Phase 8 report for the run status); production: not applied; **apply after 011** and then run the catalog sync to create the Stripe price of the same mode |
 
 * **Production:** none of them has been applied.
 * **QA:** check what is already applied with `SELECT name FROM sys.tables WHERE name IN ('product_subscriptions', 'custom_agreements', 'provider_usage_events')` and the catalog rows per script.

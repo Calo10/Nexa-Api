@@ -1,4 +1,4 @@
-# Coordinated PR plan (Phase 8 input)
+# Coordinated PR plan (Phase 8)
 
 **Status: inventory only.**
 * No pull request was opened, nothing was merged and no branch was created in Phase 7.
@@ -81,3 +81,68 @@ Each PR description must link this plan, the manifest and the repository's own b
 | Leadsphere-Prospecting, Messenger, Document | No change; suites re-run |
 
 **Merge-order impact:** none. `server.Tests` adds a test project next to `server/`; confirm that CI picks it up or ignores it before the Nexa-Web PR.
+
+## 8. Phase 8 execution record (2026-12-07)
+
+### 8.1 Pre-synchronization audit
+
+| Repository | Remote | `develop` | Canonical head before Phase 8 | Ahead / behind `develop` | Open PRs | Workflows in the repository |
+|---|---|---|---|---|---|---|
+| Nexa-Api | `Calo10/Nexa-Api` (public) | `90c92d4` | `7737151` | 31 / 0 | none | none |
+| Nexa-Web | `Calo10/Nexa-Web` (private) | `489c85c` | `10eca57` | 10 / 0 | none | none |
+| Nexthire-Api | `Calo10/Nexthire-Api` (public) | `245676b` | `6326c2e` | 11 / 0 | none | none |
+| Nexthire-Web | `Calo10/Nexthire-Web` (public) | `fbcdf80` | `73d9911` | 3 / 0 | none | none |
+| Leadsphere-Api | `Calo10/Leadsphere-Api` (private) | `c1f037b` | `956cc77` | 12 / 0 | none | none |
+| Leadsphere-Web | `Calo10/Leadsphere-Web` (private) | `77eb72e` | `a3ff5fa` | 11 / 0 | none | none |
+| Leadsphere-Prospecting | `Calo10/Leadsphere-Prospecting` (public) | `226a4c8` | `10c5255` | 6 / 0 | none | 1 (push to `develop` deploys the dev Function App) |
+| Nexa-Messenger-Function | `Calo10/Nexa-Messenger-Function` (private) | `59c02e0` | `e29b5dd` | 2 / 0 | none | 2 (push to `develop` / `master` deploy the dev / production Function App) |
+| Nexa-Document-Function | `Calo10/Nexa-Document-Function` (private) | `aabf72f` | `d12ec33` | 3 / 0 | none | none |
+| Nexa-Automation-Workflow | `Calo10/Nexa-Automation-Workflow` | `origin/develop` | no canonical branch; local checkout is on an unrelated branch (`feature/implement-stripe`), clean | — | none | `azure-pipelines.yml` (not touched) |
+
+**Synchronization result.** `develop` did not move in any repository: every canonical branch is 0 commits behind, so the branches already contain `develop`. No merge commit and no conflict resolution were needed (nothing to document per file). No history was rewritten and no force push was used. Nexa-Automation-Workflow has no billing references and no differences: **no PR**.
+
+### 8.2 CI/CD safety audit (before any PR or push)
+
+* **Triggers found.** The only workflows in the nine repositories are `develop_leadsphere-prospecting-function-dev.yml`, `develop_nexa-messenger-function-dev.yml` and `master_nexa-messenger-function.yml`. All three trigger **only** on `push` to `develop` / `master` and on manual `workflow_dispatch`. None listens to `pull_request`.
+* **Consequence for Phase 8.** Pushing the canonical branch and opening PRs targeting `develop` **does not trigger any workflow** (confirmed: previous pushes of this branch never ran one). There is no Actions run to monitor on the PRs.
+* **Consequence for Phase 9.1 (important).** **Merging** the Leadsphere-Prospecting or Nexa-Messenger-Function PR into `develop` triggers an automatic deployment to the **dev** Function App; merging Nexa-Messenger-Function into `master` would deploy production. Nexa-Api, Nexa-Web, the two NextHire repositories, Leadsphere-Api, Leadsphere-Web and Nexa-Document-Function have no workflow in the repository; if their App Services use Deployment Center or an external pipeline, that is not visible from the repository and must be checked in Azure before the merge.
+* **Other triggers.** No workflow runs database migrations, infrastructure provisioning, Stripe synchronization or automatic merges. `allow_auto_merge` is false on all nine repositories.
+* **Branch protection and required checks.** Not available: the GitHub API answers that branch protection needs GitHub Pro (or public repositories) for the private repositories, and `develop` is reported unprotected in all nine. Consequently **no required status checks and no required reviews are configured**; the merge gate is the owner's explicit authorization. Nothing was modified.
+* **Mitigation needed:** none for Phase 8. Record the merge-time deployments above in the Phase 9.1 runbook.
+
+### 8.3 Three separate sequences
+
+The three orders are not identical.
+
+**A. PR creation order (any order; nothing is merged).** All nine PRs were opened from already pushed branches, as drafts, with the dependency table below in each description.
+
+**B. Merge order (when the owner authorizes Phase 9.1).** Merge into `develop` only after the preceding rows are merged and, where marked, after the database or Azure step.
+1. **Nexa-Api**: central contracts, scripts 001–012, service authentication. Merging does not run migrations; no workflow.
+2. **Nexa-Web** (console + `server/` NexaAdminApi + `server.Tests`): needs the Nexa-Api tables and endpoints (entitlement preview).
+3. **Nexa-Document-Function** and **Nexa-Messenger-Function** (independent of each other): **merging Messenger deploys the dev Function App**; merge it when that is acceptable.
+4. **Nexthire-Api**, then **Nexthire-Web**.
+5. **Leadsphere-Api**, then **Leadsphere-Prospecting** (**merging deploys the dev Function App**; Prospecting uses `ls_billing_usage` created by Leadsphere-Api), then **Leadsphere-Web**.
+
+**C. Deployment order (Phase 9.1, per environment dev → QA → production).** Different from the merge order because migrations, configuration and mixed versions matter:
+1. NexaCoreDB scripts 001–012 in numeric order (additive, idempotent; production only with authorization), then Nexa-Api with `Billing__*` and `ServiceAuth__Clients__*`, everything at `Disabled`.
+2. NexaAdminApi + Nexa-Web.
+3. Messenger and Document functions (metering support; both stay compatible with products that do not send billing headers).
+4. Nexthire-Api (creates `nh_billing_usage` at startup), then Nexthire-Web.
+5. Leadsphere-Api (creates `ls_*` tables at startup), then Leadsphere-Prospecting, then Leadsphere-Web.
+6. Stripe: public webhook endpoint with a supported pinned API version, live Customer Portal configuration (Phase 9.1).
+
+### 8.4 Dependencies per PR
+
+| PR | Upstream | Downstream | Migrations | Required configuration (names only) | Mixed-version behaviour |
+|---|---|---|---|---|---|
+| Nexa-Api | none | every other PR | NexaCoreDB 001–012 | `Billing__*`, `ServiceAuth__Clients__*` | New endpoints are additive; older products keep working and never call them |
+| Nexa-Web | Nexa-Api | none | none | `BillingApi__SigningKey` = Nexa-Api `Billing__AdminAuth__SigningKey`, `SqlResilience__*` (optional) | Console only; wrong key breaks the console, nothing else |
+| Nexthire-Api | Nexa-Api; Messenger and Document for metering | Nexthire-Web | startup `nh_billing_usage`, `nh_users.invite_expires_at` | `NexaBilling__*`, `BillingEnforcement__*`, `BillingMetering__*`, `Webhooks__InboundKeySha256` | Mode `Disabled` by default: no billing call is made |
+| Nexthire-Web | Nexthire-Api | none | none | `VITE_API_BASE_URL` | Needs the Nexthire-Api billing endpoints |
+| Leadsphere-Api | Nexa-Api | Prospecting, Leadsphere-Web | startup `ls_billing_usage`, `ls_licensed_users`, `ls_trial_requests`, `ls_system_emails`, `ls_discovery_jobs.companies_analyzed` | `NexaBilling__*`, `BillingEnforcement__*`, `BillingMetering__*`, `SearchConfigValidation__*` | `Disabled` by default |
+| Leadsphere-Prospecting | Nexa-Api; Leadsphere-Api tables | none | uses `ls_billing_usage` | `NexaBilling__*`, `BillingEnforcement__Mode` (equal to Leadsphere-Api) | Deploy after Leadsphere-Api |
+| Leadsphere-Web | Leadsphere-Api | none | none | `VITE_API_BASE_URL`, `VITE_SALES_CONTACT_URL` | Needs `validate-config`, `packGrants`, `grantCount` |
+| Nexa-Messenger-Function | none | Nexthire-Api (uncertain-outcome contract) | Table Storage (existing tables) | `Webhooks__ForwardKey` | Backward compatible |
+| Nexa-Document-Function | Nexa-Api (metering) | Nexthire-Api | Table Storage `BillingUsageRecords` (on demand) | `DocumentBilling__*`, `NexaBilling__*` | Backward compatible. **Secrets exist in the repository history** (manifest §5): rotate before production |
+
+Shared client: `libs/Nexa.Billing.Client` is vendored at version 1.2.0 with identical source in Leadsphere-Api, Leadsphere-Prospecting, Nexthire-Api and Nexa-Document-Function (verified in Phase 8; there is no package to publish first).

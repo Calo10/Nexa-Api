@@ -180,6 +180,7 @@ New configuration (names only): `SqlResilience__*` (NexaAdminApi), `SearchConfig
 | `009-billing-leadsphere-commercial-final.sql` | 6.2 | Weekly monitoring feature `leadsphere.signals.interval_days.min` (7), classic-search allowance `leadsphere.search.classic.monthly` (0, planned), monitors Pro 8 / Business 20, AI budgets 9.5 / 38 / 114, search-pack price v2 ($39 / $129 / $349, v1 closed), AI Boost provider budget $2 / 1M. Nothing published. Rollback in the script header |
 
 | `011-billing-leadsphere-ai-boost-v3.sql` | 7.1 | LeadSphere AI Boost price version 3 ($25 / $79 / $259 / $519 for 5M / 15M / 50M / 100M tokens); v2 closed and kept for history; applied to dev only; Stripe test prices created lazily by the console |
+| `012-billing-leadsphere-ai-boost-5m-v3.sql` | 8 | AI Boost 5M final price $29 (new immutable version; the $25 version is closed and kept); the other packs are untouched; dev only; Stripe test price created by the catalog sync |
 
 * All scripts are additive and idempotent: no destructive statements.
 * Apply them in numeric order. They are applied to **dev only**; production has none.
