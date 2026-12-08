@@ -117,6 +117,8 @@ public class StripeGateway : IStripeGateway
                 TrialPeriodDays = trialDays > 0 ? trialDays : null,
             },
             AllowPromotionCodes = false,
+            // USD only: no local-currency presentment (Adaptive Pricing) for any Nexa-generated session.
+            AdaptivePricing = new SessionAdaptivePricingOptions { Enabled = false },
         };
         var session = await new SessionService(Client).CreateAsync(options, Idem(idempotencyKey), ct);
         return new StripeSessionResult(session.Id, session.Url);
@@ -136,6 +138,8 @@ public class StripeGateway : IStripeGateway
             Metadata = new Dictionary<string, string>(metadata),
             PaymentIntentData = new SessionPaymentIntentDataOptions { Metadata = new Dictionary<string, string>(metadata) },
             InvoiceCreation = new SessionInvoiceCreationOptions { Enabled = true },
+            // USD only: no local-currency presentment (Adaptive Pricing) for any Nexa-generated session.
+            AdaptivePricing = new SessionAdaptivePricingOptions { Enabled = false },
         };
         var session = await new SessionService(Client).CreateAsync(options, Idem(idempotencyKey), ct);
         return new StripeSessionResult(session.Id, session.Url);
@@ -299,7 +303,7 @@ public class StripeGateway : IStripeGateway
         {
             Product = productId,
             UnitAmount = unitAmountMinor,
-            Currency = currency.ToLowerInvariant(),
+            Currency = NexaApi.Billing.Domain.BillingCurrency.Require(currency).ToLowerInvariant(),
             Recurring = interval is null ? null : new PriceRecurringOptions { Interval = interval },
             LookupKey = lookupKey,
             Metadata = new Dictionary<string, string>(metadata),
@@ -325,7 +329,7 @@ public class StripeGateway : IStripeGateway
                 Name = name.Length > 40 ? name[..40] : name,
                 AmountOff = amountOffMinor,
                 PercentOff = percentOff,
-                Currency = amountOffMinor is null ? null : currency.ToLowerInvariant(),
+                Currency = amountOffMinor is null ? null : NexaApi.Billing.Domain.BillingCurrency.Require(currency).ToLowerInvariant(),
                 Duration = duration,
                 DurationInMonths = duration == "repeating" ? durationInMonths : null,
                 Metadata = new Dictionary<string, string>(metadata),

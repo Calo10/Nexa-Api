@@ -129,6 +129,7 @@ public static class AgreementMath
 
         if (terms.Interval is not (BillingInterval.Month or BillingInterval.Year)) Add("interval", "invalid_interval", "Interval must be month or year.");
         if (terms.Currency is null || !Regex.IsMatch(terms.Currency, "^[A-Za-z]{3}$")) Add("currency", "invalid_currency", "Currency must be a 3-letter ISO code.");
+        else if (!NexaApi.Billing.Domain.BillingCurrency.IsUsd(terms.Currency)) Add("currency", "unsupported_currency", "Only USD is supported. All billing is in USD.");
 
         var items = terms.Items ?? Array.Empty<AgreementItemTerm>();
         if (items.Count == 0) Add("items", "items_required", "At least one line item is required.");
