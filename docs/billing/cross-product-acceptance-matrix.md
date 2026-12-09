@@ -192,7 +192,7 @@ Class **DA** = deployed Azure development apps, real Stripe test mode and real A
 |---|---|---|---|
 | Cross-product isolation, independent lifecycles, duplicates, out-of-order | `p7_xprod.py` against `nexa-api-dev` with direct Stripe delivery | DA | 68 of 68 |
 | Enterprise (Checkout and invoiced agreements, schedules, $1,500 then $2,000, first year $22,000, 2 users, revenue and invoice product attribution, currency of every object) | `agreement_e2e_v62.py` | DA | 64 of 64 |
-| LeadSphere commercial (trial conversion, packs, AI Boost $29, extra user, refund, dispute freezes the grant) | `ls62_accept.py` | DA | 48 of 50; 2 not testable with real delivery, covered by LD |
+| LeadSphere commercial (trial conversion, packs, AI Boost $29, extra user, refund, dispute freezes the grant, currency of every object) | `ls62_accept.py` | DA | 51 of 51 after moving the pre-webhook assertions before payment (report section 27) |
 | Dispute and refund ordering (PR 8) | `PaymentLifecycleIntegrationTests` | LD (opt-in, against the dev database) | 5 of 5 |
 | USD only (PR 7) | `UsdOnlyCurrencyTests`; every Stripe object of the DA suites | LD and DA | pass; 0 non-USD objects; Adaptive Pricing disabled on every session |
 | Rollout modes on the product APIs | `b91_modes2.py` | DA | 26 of 28 plus 6 of 6 (report §13) |
@@ -206,3 +206,4 @@ Class **DA** = deployed Azure development apps, real Stripe test mode and real A
 | Customer Portal | `b91_portal.mjs` and the product UIs | DA | 15 of 15 per product |
 | Messenger provider path | `b91_messenger.py` (prepared) | not executed | blocked: authorized recipients |
 | Nexa-Web and NexaAdminApi administration browser acceptance | n/a | not executed | blocked: owner deployment |
+| NextHire pipeline stage moves (desktop EN/ES, mobile) | `b91_pipeline.mjs`, `b91_pipeline_mobile.mjs` | DA | pass |

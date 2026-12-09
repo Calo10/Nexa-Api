@@ -219,3 +219,29 @@ Documentation branch synchronized with `develop` (clean merge, no evidence lost)
 * Owner deployment of Nexa-Web, then the administration browser acceptance (blocker: owner).
 * Corrective PRs (minor, not yet created): Nexthire-Web raw i18n key; Nexthire-Api duplicate template 500. Production configuration findings need the owner (placeholder AI endpoint, missing signal queue, telemetry wiring, key rotation).
 * Not covered: NextHire pipeline stage moves, full LeadSphere search and signal creation in the UI, in-portal payment-method change, forced retry of a failed signal message, provider metering for signal evaluation.
+
+
+## 27. Follow-up acceptance after the credential rotation (2026-12-08)
+
+All items below ran against the deployed Azure development apps unless stated.
+
+| Area | Result |
+|---|---|
+| Document Function with the rotated Storage and Azure OpenAI keys | 10 of 10 |
+| `validate-config` with the rotated Azure OpenAI key | 8 of 8 |
+| Exposed credentials after rotation | rejected by both services; the replacement keys are accepted |
+| Ten applications that carried the exposed values | all on the replacement keys, no stale reference |
+| LeadSphere commercial suite (`ls62_accept.py`) with a currency check on every Stripe object | **51 of 51**; every invoice, subscription, charge, PaymentIntent and the refund of the run is USD |
+| NextHire pipeline stage moves (Kanban drag on desktop in English and Spanish, "Move to stage" on mobile) | pass; each move saved through `PATCH /applications/{id}/move` (200) and persists after reload |
+| Signal queue and weekly monitoring | unchanged and verified earlier: queue setting `leadsphere-signal-jobs-dev`, 12 of 12 |
+
+Changes to the acceptance harness (not product code):
+
+* The two pre-webhook assertions of the LeadSphere suite ("paid access is not granted by the redirect", "no credits granted before the webhook") were races against the real Stripe delivery to the deployed API. They now run **before payment**, where they are deterministic: opening Checkout must not change access or grant credits. The success URL belongs to the frontend and the API has no redirect handler, so access can only change through the payment webhook. Post-webhook assertions are unchanged. A pure local deterministic test of the full webhook processor was not added (it needs a Stripe gateway double); this is a known gap.
+* The suite retries the hosted payment page once for the dispute test card as well.
+
+New observations (none blocks the phase):
+
+1. NextHire Kanban uses closest-corners collision. Dropping a card in the lower part of an empty column is ignored; dropping it over the column header works. Worth a usability fix.
+2. A scheduled NextHire agent run in development logs an `ArgumentException` ("Select a job in Vera Context before running") once per minute. It is a validation outcome logged as an exception; it should be handled as a warning and the scheduler should skip agents without a job.
+3. A duplicate candidate returns 409 as intended; a duplicate message template still returns 500 (see section 21).
