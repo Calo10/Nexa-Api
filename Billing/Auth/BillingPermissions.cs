@@ -65,6 +65,15 @@ public static class BillingPermissions
 
     /// <summary>Console = authenticated platform admin or billing.admin service client (class-level gate for every admin route).</summary>
     public const string ConsolePolicy = "BillingConsole";
+
+    /// <summary>Same permission, evaluated for a console session (/api/...) instead of a billing delegation token.</summary>
+    public static string ConsolePermissionPolicy(string permission) => $"console-perm:{permission}";
+
+    /// <summary>
+    /// Operations that have no granular permission yet (destructive organization operations, customer account operations). Deny by default:
+    /// only the superadmin role. See docs/billing/admin-authorization-policy.md for the open mapping decisions.
+    /// </summary>
+    public const string ConsoleSuperadminPolicy = "console-superadmin";
 }
 
 public sealed class BillingPermissionRequirement : IAuthorizationRequirement
@@ -101,11 +110,30 @@ public sealed class BillingPermissionHandler : AuthorizationHandler<BillingPermi
 
     public static async Task<PlatformAdmin?> ResolveAdminAsync(ClaimsPrincipal user, IPlatformAdminDirectory directory)
     {
-        var identity = user.Identities.FirstOrDefault(i => i.IsAuthenticated && i.AuthenticationType == PlatformAdminAuth.Scheme);
+        // Two human admin identities exist and both resolve to the SAME database row and permissions: the billing delegation token and the
+        // console session (/api/...). Organization and service identities never match.
+        var identity = user.Identities.FirstOrDefault(i => i.IsAuthenticated
+            && (i.AuthenticationType == PlatformAdminAuth.Scheme || i.AuthenticationType == NexaApi.Admin.AdminConsoleAuth.Scheme));
         if (identity is null) return null;
         if (!Guid.TryParse(identity.FindFirst("sub")?.Value, out var adminId)) return null;
         var admin = await directory.GetAsync(adminId, CancellationToken.None);
         return admin is { IsActive: true } ? admin : null;
+    }
+}
+
+public sealed class BillingSuperadminRequirement : IAuthorizationRequirement { }
+
+/// <summary>Deny-by-default gate for admin operations without a granular permission: the active superadmin only (read from the database on every request).</summary>
+public sealed class BillingSuperadminHandler : AuthorizationHandler<BillingSuperadminRequirement>
+{
+    private readonly IPlatformAdminDirectory _directory;
+
+    public BillingSuperadminHandler(IPlatformAdminDirectory directory) => _directory = directory;
+
+    protected override async Task HandleRequirementAsync(AuthorizationHandlerContext context, BillingSuperadminRequirement requirement)
+    {
+        var admin = await BillingPermissionHandler.ResolveAdminAsync(context.User, _directory);
+        if (admin is { Role: "superadmin" }) context.Succeed(requirement);
     }
 }
 

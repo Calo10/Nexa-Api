@@ -53,6 +53,7 @@ public static class BillingModule
         services.AddScoped<NexaApi.Billing.Agreements.AgreementService>();
         services.AddSingleton<IPlatformAdminDirectory, PlatformAdminDirectory>();
         services.AddScoped<IAuthorizationHandler, BillingPermissionHandler>();
+        services.AddScoped<IAuthorizationHandler, BillingSuperadminHandler>();
         services.AddSingleton<BillingMaintenanceWorker>();
         services.AddHostedService(sp => sp.GetRequiredService<BillingMaintenanceWorker>());
 

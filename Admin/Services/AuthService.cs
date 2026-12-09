@@ -17,8 +17,11 @@ public class AuthService : IAuthService
     private readonly IAdminContext _admin;
     private readonly ILogger<AuthService> _logger;
 
-    public AuthService(IPlatformAdminsRepository admins, IJwtTokenService tokens, IAdminContext admin, ILogger<AuthService> logger)
+    private readonly ISecurityAuditService _security;
+
+    public AuthService(IPlatformAdminsRepository admins, IJwtTokenService tokens, IAdminContext admin, ILogger<AuthService> logger, ISecurityAuditService security)
     {
+        _security = security;
         _admins = admins;
         _tokens = tokens;
         _admin = admin;
@@ -31,10 +34,12 @@ public class AuthService : IAuthService
         if (normalized is null || string.IsNullOrEmpty(password)) return null;
 
         var admin = await _admins.GetByEmailAsync(normalized, cancellationToken);
-        if (admin is null || admin.Status != "active") return null;
+        if (admin is null) { await _security.LoginFailedAsync(normalized, null, "unknown_account", cancellationToken); return null; }
+        if (admin.Status != "active") { await _security.LoginFailedAsync(null, admin.Id, "disabled", cancellationToken); return null; }
         if (admin.LockedUntil.HasValue && admin.LockedUntil.Value > Sql.UtcNow)
         {
             _logger.LogWarning("Login attempt for locked platform admin {AdminId}", admin.Id);
+            await _security.LoginFailedAsync(null, admin.Id, "locked", cancellationToken);
             return null;
         }
 
@@ -52,10 +57,12 @@ public class AuthService : IAuthService
         if (!valid)
         {
             await _admins.RecordFailedLoginAsync(admin.Id, MaxFailedAttempts, LockoutDuration, cancellationToken);
+            await _security.LoginFailedAsync(null, admin.Id, "invalid_password", cancellationToken);
             return null;
         }
 
         await _admins.RecordSuccessfulLoginAsync(admin.Id, cancellationToken);
+        await _security.LoginSucceededAsync(admin.Id, admin.Role, cancellationToken);
         var (token, expiresAt) = _tokens.GenerateToken(admin.Id, admin.Email, admin.FullName, admin.Role);
         _logger.LogInformation("Platform admin {Email} signed in", admin.Email);
         return new AuthResponse(token, expiresAt, new AdminUserDto(admin.Id, admin.Email, admin.FullName, admin.Role));

@@ -14,9 +14,13 @@ public class OrganizationsService : IOrganizationsService
     private readonly IAuditService _audit;
     private readonly IProductMembersRepository _productMembers;
 
+    private readonly NexaApi.Billing.Data.BillingCatalogRepository _billingCatalog;
+
     public OrganizationsService(IOrganizationsRepository organizations, ILicensesRepository licenses, ICatalogRepository catalog,
-        ILicenseResolver resolver, IProductCatalogService products, IAuditService audit, IProductMembersRepository productMembers)
+        ILicenseResolver resolver, IProductCatalogService products, IAuditService audit, IProductMembersRepository productMembers,
+        NexaApi.Billing.Data.BillingCatalogRepository billingCatalog)
     {
+        _billingCatalog = billingCatalog;
         _productMembers = productMembers;
         _organizations = organizations;
         _licenses = licenses;
@@ -184,6 +188,14 @@ public class OrganizationsService : IOrganizationsService
             throw AdminApiException.BadRequest("The product license comes from its subscription: assign or cancel the subscription instead.");
         if (!FeatureValue.TryNormalize(request.ValueJson, out var json))
             throw AdminApiException.BadRequest("Value must be valid JSON, e.g. {\"enabled\":true} or {\"limit\":10}.");
+        // Same rules as /v1/admin/billing: the value must fit the feature type (boolean or limit), be whole and non-negative (-1 = unlimited).
+        var billingFeature = await _billingCatalog.GetFeatureAsync(featureKey, cancellationToken);
+        if (billingFeature is not null)
+        {
+            var typeError = NexaApi.Billing.Domain.EntitlementValue.Validate(billingFeature.ValueType ?? NexaApi.Billing.Domain.FeatureValueType.Boolean,
+                NexaApi.Billing.Domain.EntitlementValue.Parse(json));
+            if (typeError is not null) throw AdminApiException.BadRequest(typeError);
+        }
 
         var before = (await _licenses.ListOverridesAsync(orgId, cancellationToken)).FirstOrDefault(o => o.FeatureKey == featureKey);
         await _licenses.UpsertOverrideAsync(orgId, featureKey, json, cancellationToken);
