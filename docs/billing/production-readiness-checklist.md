@@ -109,3 +109,7 @@ Legend: ✅ done and verified in Phase 7 · 🟡 done, with a caveat · ❌ open
 | T23 | Service-to-service API keys committed in application settings files: rotate (distinct per environment) after owner authorization, then merge the corrective draft PRs | ❌ needs explicit authorization |
 | T24 | Production Prospecting telemetry is wired to the development Application Insights component and its signal queue is missing (T20): correct before publishing LeadSphere signals; no production change made in 9.1.B | ❌ gate |
 | T25 | Key Vault references for all secrets (documented improvement; no resources created in 9.1.B) | 🟡 recommended |
+| T26 | **Console write endpoints under `/api` ignore the role matrix** (F4): a viewer and an admin can create organizations, assign subscriptions, set overrides and suspend organizations. Owner decision and code change required before Phase 9.1.C | 🔴 blocks 9.1.C |
+| T27 | Disabled administrator keeps billing access up to 30 s (F1): set `PermissionCacheSeconds=0` in production or evict on disable | 🟠 before production |
+| T28 | Override without a value answers 500 (F2) and Stripe events page overflows on mobile (F3) | 🟡 recommended |
+| T29 | Administrator sign-ins are not audited and the login limiter may see the proxy address (F5, F6) | 🟠 before production |

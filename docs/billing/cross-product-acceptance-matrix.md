@@ -207,3 +207,19 @@ Class **DA** = deployed Azure development apps, real Stripe test mode and real A
 | Messenger provider path | `b91_messenger.py` (prepared) | not executed | blocked: authorized recipients |
 | Nexa-Web and NexaAdminApi administration browser acceptance | n/a | not executed | blocked: owner deployment |
 | NextHire pipeline stage moves (desktop EN/ES, mobile) | `b91_pipeline.mjs`, `b91_pipeline_mobile.mjs` | DA | pass |
+
+## 13. Nexa-Web administrative acceptance (2026-12-09)
+
+| Check | Result |
+|---|---|
+| Role matrix on the deployed console API (85 routes x 3 roles), tokens, escalation | 36/39 (2 harness artefacts, 1 finding F1) |
+| Token expiry, deterministic local run | 7/7 |
+| Catalog read only (NextHire and LeadSphere, USD only, versions immutable) | 6/6 |
+| Manual assignment, isolation, limits, audit | 28/30 (1 assertion fix, 1 finding F2) |
+| Enterprise through the deployed UI, private Checkout, Stripe schedule and discount, activation, revenue attribution | 17/18 and 6/6 |
+| Financial dashboard | 11/11 |
+| Browser 3 roles x EN/ES x desktop/mobile | 68/72 (finding F3) |
+| Bundle and CORS | 12/12 |
+| Platform write endpoints by role | **F4: viewer and admin can write; blocks 9.1.C** |
+
+Details: report section 28.

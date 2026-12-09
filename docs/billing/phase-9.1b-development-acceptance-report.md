@@ -245,3 +245,108 @@ New observations (none blocks the phase):
 1. NextHire Kanban uses closest-corners collision. Dropping a card in the lower part of an empty column is ignored; dropping it over the column header works. Worth a usability fix.
 2. A scheduled NextHire agent run in development logs an `ArgumentException` ("Select a job in Vera Context before running") once per minute. It is a validation outcome logged as an exception; it should be handled as a warning and the scheduler should skip agents without a job.
 3. A duplicate candidate returns 409 as intended; a duplicate message template still returns 500 (see section 21).
+
+## 28. Nexa-Web administrative acceptance (2026-12-09)
+
+Scope: the deployed Nexa-Web (`nexa-web-dev`) against the deployed Nexa-Api (`nexa-api-dev`), Stripe TEST mode, synthetic data only. Four temporary platform administrators (superadmin, admin, viewer, plus a disposable viewer) were created with the seed CLI and removed afterwards. The owner's account was not used or modified. Production was not touched; no price was changed and nothing was published.
+
+### 28.1 Result summary
+
+| Area | Checks | Passed | Notes |
+|---|---:|---:|---|
+| Role matrix (85 billing routes x 3 roles), effective permissions, tokens, escalation | 39 | 36 | 2 failures are harness artefacts (login rate limit answered 429, which is itself evidence the limiter works); 1 is finding F1 |
+| Disabled-administrator cut-off, measured | 1 | 1 | console API: immediate; billing API: 31 s (finding F1) |
+| Token expiry, deterministic local run of the same code | 7 | 7 | expired, past clock skew, not yet valid, wrong audience, wrong issuer, wrong key all rejected; valid token accepted |
+| Commercial catalog, read only | 6 | 6 | prices, intervals, one active price per plan, 11 historical versions kept, USD only, public flags untouched |
+| Manual assignment, product isolation, limits, audit | 30 | 28 | 1 assertion corrected (suspend answers 204), 1 finding F2 |
+| Enterprise agreement through the deployed UI, private Checkout, Stripe, activation | 18 | 17 | the other check expected a schedule that Stripe only attaches when a price change is scheduled; verified separately |
+| Scheduled price change and cancellation (Stripe schedule) | 6 | 6 | |
+| Financial dashboard | 11 | 11 | |
+| Browser: 3 roles x EN/ES x desktop/mobile (12 contexts) | 72 | 68 | one finding F3 (Stripe events page overflows 8 px on mobile) |
+| Frontend bundle and CORS | 12 probes | 12 | no secrets in the bundle; CORS allows only the console origin |
+| Platform write endpoints by role (live) | 3 roles x 4 writes | see F4 | **critical finding** |
+
+### 28.2 Role-based permissions matrix (measured, approved defaults, not modified)
+
+Billing console (`/v1/admin/billing/*`), 85 routes. Cells show the measured result.
+
+| Area | Permission | Superadmin | Admin | Viewer |
+|---|---|:---:|:---:|:---:|
+| Dashboard, revenue, MRR | `dashboard.read` | allowed | allowed | allowed |
+| Products (list) | `products.read` | allowed | allowed | allowed |
+| Plans, prices, feature matrix, add-on catalog (read) | `plans.read` | allowed | allowed | allowed |
+| Organizations and entitlements | `organizations.read` | allowed | allowed | 403 |
+| Subscriptions, agreements, trials (read) | `subscriptions.read` | allowed | allowed | 403 |
+| Invoices | `invoices.read` | allowed | allowed | 403 |
+| AI usage and pricing (read) | `ai_usage.read` | allowed | allowed | 403 |
+| Stripe events (read) | `stripe_events.read` | allowed | allowed | 403 |
+| Audit log | `audit.read` | allowed | allowed | 403 |
+| Create or edit products, plans, price versions, catalog sync | `products.manage`, `plans.manage` | allowed | 403 | 403 |
+| Feature matrix, per-feature rollout | `features.manage` | allowed | 403 | 403 |
+| Manual plan assignment, suspend, credits, usage adjust, plan change | `subscriptions.manage` | allowed | 403 | 403 |
+| Per-organization overrides | `overrides.manage` | allowed | 403 | 403 |
+| Add-on catalog and organization add-ons | `addons.manage` | allowed | 403 | 403 |
+| Enterprise agreements, checkout links, price changes | `custom_agreements.manage` | allowed | 403 | 403 |
+| AI model and provider pricing | `ai_pricing.manage` | allowed | 403 | 403 |
+| Stripe event replay | `stripe_events.replay` | allowed | 403 | 403 |
+| Settings, maintenance run | `settings.manage` | allowed | 403 | 403 |
+| Console read endpoints under `/api` (organizations, users, plans, licenses, products, features, audit) | active administrator | allowed | allowed | allowed |
+| Console **write** endpoints under `/api` (see F4) | active administrator | allowed | **allowed** | **allowed** |
+
+Measured counts per role: superadmin 19 effective permissions, admin 9, viewer 3 (equal to the approved defaults). Viewer: 75 of 84 routes answered 403 and 9 were reachable. Admin: 44 write routes answered 403 and 40 reads were reachable. The UI matched: each role sees exactly its permitted billing sections, forbidden pages show the access notice without calling the API, and "new agreement" is offered only where the permission exists.
+
+Authentication and session:
+
+* No token, forged payload, `alg=none`, stripped signature, garbage, forged billing token: all 401.
+* The console session token is rejected by the billing API and the billing token is rejected by the console API (audience separation).
+* Session token lifetime 480 minutes, billing token 10 minutes (maximum 30).
+* Login is rate limited (429 observed); an account locks after repeated failures.
+* No route changes an administrator's role or grants; the `platform_admins` rows were unchanged after the escalation attempts.
+
+### 28.3 Commercial catalog (read only)
+
+NextHire monthly 149 / 399 / 799, annual 1,428 / 3,828 / 7,668; boosts 19 / 49 / 149 / 249. LeadSphere monthly 79 / 199 / 499, annual 756 / 1,908 / 4,788; boosts 29 / 79 / 259 / 519; search packs 39 / 129 / 349; 5,000 emails 19; extra user 49 per month; storage 15 (unpublished). Every add-on has exactly one active price at the approved amount, no plan has two active prices for an interval, 11 superseded versions are kept (price versions are immutable), every price is USD. NextHire plans and four boosts are public; LeadSphere plans and add-ons are unpublished. Nothing was published or changed. The preserved commercial gate on LeadSphere Professional and Business margins is unchanged.
+
+### 28.4 Manual assignment
+
+Synthetic organizations with NextHire only, LeadSphere only and both. Assignments made by the superadmin were reflected immediately in the endpoints the NextHire and LeadSphere apps use (plan, status and effective entitlements). Product isolation held: no cross-product subscription, one row per product, suspending LeadSphere did not touch the NextHire subscription of the same organization, an organization user cannot read admin data or another organization's subscription. A viewer was refused assignment (403) and nothing was created. Expiration date, plan change, per-organization override and removal worked, and the organization event trail and the global audit log recorded the actions.
+
+### 28.5 Enterprise agreement through the deployed UI
+
+The wizard was driven in the deployed Nexa-Web: sign-in through the login form, organization, product, entitlements with the missing-entitlement warning and explicit acknowledgement (two licensed users), pricing ($1,500 base, $500 additional user, $500 off for four cycles), projection (standard $2,000, promotional $1,500, first year $22,000, twelve rows), review, confirmation with an audited reason, creation, and a private Stripe Checkout link. The Checkout page showed subtotal $2,000, "$500 off for 4 months", total due today $1,500, two lines. After payment (test card):
+
+* Stripe subscription active, USD, two recurring items ($1,500 and $500), coupon $500 off repeating 4 months, first invoice paid $1,500.
+* The agreement activated through the webhook; the LeadSphere subscription is active and custom; the Nexa invoice is attributed to `leadsphere`, USD.
+* The agreement detail projects $2,200,000 minor units for the first year; the LeadSphere endpoint exposes the negotiated limit of two users.
+* A future price change (base $2,000) created an active Stripe schedule with a later phase at $2,500 per month, and canceling it worked.
+* Observation: the Stripe customer of an agreement is created without an e-mail, so the hosted page asks for one. Acceptable, but the wizard could capture a billing e-mail.
+
+Two assertions of the browser script (the review-step list and the link pattern) were wrong in the first run and were corrected; the review-step list check was not re-run through the selector, the negotiated entitlement was confirmed at the product endpoint instead. The real EX2 agreement was not touched.
+
+### 28.6 Financial dashboard
+
+With the Enterprise agreement: MRR $2,000, ARR $24,000, plan MRR $2,000, add-on MRR $0, temporary discount $500, discounted MRR $1,500, paid $1,500, revenue attributed to LeadSphere, one-time revenue $0. An annual NextHire Business ($7,668) plus a monthly Starter ($149) moved MRR by exactly $788 ($639 normalized plus $149), ARR is MRR x 12, NextHire changes did not move LeadSphere, total equals the sum of products and equals plan plus add-on MRR, one-time revenue and refunds are separate fields, the dashboard reports USD only. Add-on purchase revenue, refunds and disputes were verified with real Stripe objects in the LeadSphere suite earlier in this phase (section 20). The dashboard has no card for scheduled future price changes; they are visible in the agreement detail and projection.
+
+### 28.7 Security
+
+* Bundle: two assets scanned, none of the configured secret values appear, no key patterns, only the `nexa-api-dev` origin is referenced.
+* CORS: preflight from the console origin returns the allow-origin header; an unrelated origin, the NextHire web origin and `null` do not, on both the console and billing routes.
+* JWT: validation of lifetime, audience, issuer and signature, forged and stripped tokens (see 28.2 and 28.1).
+* Swagger is enabled only in the Development environment; it answers publicly on the dev app and is off in Production.
+
+### 28.8 Findings
+
+| # | Severity | Finding | Recommendation |
+|---|---|---|---|
+| F4 | **High, blocks production activation** | The console write endpoints under `/api` require only an active administrator. Measured live: a viewer and an admin could create an organization, assign a product subscription, set an override and suspend an organization. The billing API rejects the same actions for those roles (403), so the platform endpoints bypass the approved matrix. No role permission was changed in this phase. | Owner decision, then a code change before Phase 9.1.C: put the same permissions on `/api` writes (or remove those writes in favour of the billing endpoints). Add a policy-coverage test for `/api` like the one for billing. |
+| F1 | Medium | A disabled administrator keeps billing access for up to 30 s (permission cache; measured 31 s). The console API cuts access immediately. | Set `Billing__AdminAuth__PermissionCacheSeconds=0` in production, or evict the cache when an administrator is disabled. |
+| F2 | Low | `PUT .../overrides/{feature}` without `value` answers 500 instead of 400. | Validate the body. |
+| F3 | Low | Stripe events page overflows 8 px horizontally on a 390 px screen (superadmin and admin). | Wrap or scroll the table container. |
+| F5 | Info | The platform audit log does not record sign-ins or failed sign-ins; they are only in application logs. | Audit `admin.login` and failures, alert on repeated failures. |
+| F6 | Info | Login rate limit is per client IP and Nexa-Api configures no forwarded headers; behind the Azure front end all clients may share one counter. | Verify the observed remote address in production before activation. |
+
+### 28.9 Cleanup and state
+
+Synthetic administrators (7 created over the runs), organizations, subscriptions, agreement and its private Stripe products, prices and coupons, and the Stripe test customer were removed. 16 audit rows of the Enterprise run were exported before deletion and kept with the private evidence. Final dev state: 1 platform administrator (the owner's), 0 synthetic organizations or users, 0 subscriptions and agreements, NextHire 3 public plans and 4 public add-ons (unchanged), LeadSphere 0 public, rollout modes unset (default Disabled), webhook events 123 ignored, 5 processed, 0 failed. Production was not modified.
+
+Production architecture and activation sequence: `production-admin-console-readiness.md`.
