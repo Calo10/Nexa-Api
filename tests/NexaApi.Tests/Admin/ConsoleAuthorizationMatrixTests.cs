@@ -121,13 +121,14 @@ public class ConsoleAuthorizationMatrixTests
     {
         var offenders = Inventory().Where(r => WriteVerbs.Contains(r.Verb) && !IdentityRoutes.Contains($"{r.Controller}.{r.Action}")
                 && !r.Template.EndsWith("/preview", StringComparison.Ordinal) && !r.Template.EndsWith("entitlement-preview", StringComparison.Ordinal) && !r.Template.EndsWith("cost-estimate", StringComparison.Ordinal))
-            .Where(r => !(r.Policy!.EndsWith(".manage", StringComparison.Ordinal) || r.Policy.EndsWith(".replay", StringComparison.Ordinal) || r.Policy == BillingPermissions.ConsoleSuperadminPolicy))
+            .Where(r => !(r.Policy!.EndsWith(".manage", StringComparison.Ordinal) || r.Policy.EndsWith(".replay", StringComparison.Ordinal) || r.Policy.EndsWith(".assign", StringComparison.Ordinal)
+                       || r.Policy.EndsWith(".suspend", StringComparison.Ordinal) || r.Policy == BillingPermissions.ConsoleSuperadminPolicy))
             .Select(r => $"{r.Api}: {r.Verb} {r.Template} -> {r.Policy}").ToList();
         Assert.Empty(offenders);
     }
 
     [Fact]
-    public async Task Viewer_and_admin_cannot_perform_any_write_on_either_api_but_the_superadmin_can()
+    public async Task Writes_follow_the_approved_policy_on_both_APIs_viewer_none_admin_only_ordinary_superadmin_all()
     {
         var dir = new FakeDirectory(); var users = Roles.ToDictionary(r => r, r => { var a = Admin(r); dir.Admins[a.Id] = a; return a; });
         var failures = new List<string>();
@@ -138,7 +139,14 @@ public class ConsoleAuthorizationMatrixTests
             {
                 var u = users[role]; var principal = r.Api == "console" ? Console(u.Id) : Billing(u.Id);
                 var ok = await Allowed(r.Policy!, principal, dir);
-                if (ok != (role == "superadmin")) failures.Add($"{role} {r.Verb} {r.Template}: allowed={ok}");
+                var perm = r.Policy![(r.Policy.IndexOf(':') + 1)..];
+                var expected = role switch
+                {
+                    "superadmin" => true,
+                    "admin" => perm is BillingPermissions.OrganizationsManage or BillingPermissions.SubscriptionsAssign,   // the only ordinary writes approved for Admin
+                    _ => false,
+                };
+                if (ok != expected) failures.Add($"{role} {r.Verb} {r.Template}: allowed={ok}");
             }
         }
         Assert.Empty(failures);
@@ -157,8 +165,8 @@ public class ConsoleAuthorizationMatrixTests
                 if (await Allowed(r.Policy!, principal, dir) != expected) failures.Add($"{role} {r.Api} {r.Verb} {r.Template}");
             }
         Assert.Empty(failures);
-        Assert.Equal(19, BillingPermissions.ForRole("superadmin").Count);
-        Assert.Equal(9, BillingPermissions.ForRole("admin").Count);
+        Assert.Equal(24, BillingPermissions.ForRole("superadmin").Count);   // 19 original + 5 approved identifiers
+        Assert.Equal(11, BillingPermissions.ForRole("admin").Count);        // 9 reads + organizations.manage + subscriptions.assign
         Assert.Equal(3, BillingPermissions.ForRole("viewer").Count);
     }
 
@@ -177,6 +185,42 @@ public class ConsoleAuthorizationMatrixTests
         Assert.Equal(Perm(B("POST", "v1/admin/billing/products")), Perm(C("POST", "api/products")));
         Assert.Equal(Perm(B("PATCH", "v1/admin/billing/features/{featureKey}")), Perm(C("PATCH", "api/features/{key}")));
         await Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task Admin_cannot_suspend_manage_users_override_publish_or_touch_agreements()
+    {
+        var dir = new FakeDirectory(); var a = Admin("admin"); dir.Admins[a.Id] = a;
+        foreach (var denied in new[] { ConsolePolicies.OrganizationsSuspend, ConsolePolicies.UsersManage, ConsolePolicies.SubscriptionsManage, ConsolePolicies.OverridesManage,
+                     ConsolePolicies.PlansManage, ConsolePolicies.ProductsManage, ConsolePolicies.FeaturesManage, ConsolePolicies.SuperadminOnly,
+                     "console-perm:" + BillingPermissions.CustomAgreementsManage, "console-perm:" + BillingPermissions.AgreementsManageOrdinary, "console-perm:" + BillingPermissions.SettingsManage })
+            Assert.False(await Allowed(denied, Console(a.Id), dir), denied);
+        foreach (var granted in new[] { ConsolePolicies.OrganizationsManage, ConsolePolicies.SubscriptionsAssign, ConsolePolicies.OrganizationsRead, ConsolePolicies.AuditRead })
+            Assert.True(await Allowed(granted, Console(a.Id), dir), granted);
+    }
+
+    [Fact]
+    public async Task Subscriptions_manage_covers_assign_but_assign_does_not_cover_manage()
+    {
+        var dir = new FakeDirectory();
+        var manager = new PlatformAdmin(Guid.NewGuid(), "m@test.local", "m", "viewer", true, new HashSet<string> { BillingPermissions.SubscriptionsManage }, Array.Empty<string>());
+        var assigner = new PlatformAdmin(Guid.NewGuid(), "a@test.local", "a", "viewer", true, new HashSet<string> { BillingPermissions.SubscriptionsAssign }, Array.Empty<string>());
+        dir.Admins[manager.Id] = manager; dir.Admins[assigner.Id] = assigner;
+        Assert.True(await Allowed(ConsolePolicies.SubscriptionsAssign, Console(manager.Id), dir));
+        Assert.True(await Allowed(ConsolePolicies.SubscriptionsAssign, Console(assigner.Id), dir));
+        Assert.False(await Allowed(ConsolePolicies.SubscriptionsManage, Console(assigner.Id), dir));
+        Assert.False(await Allowed(ConsolePolicies.OrganizationsSuspend, Console(manager.Id), dir));   // suspension is no longer part of subscriptions.manage
+    }
+
+    [Fact]
+    public void Suspension_routes_on_both_APIs_need_organizations_suspend_and_the_org_status_change_is_gated()
+    {
+        var suspend = Inventory().Where(r => r.Template.EndsWith("/suspend") || r.Template.EndsWith("/unsuspend")).ToList();
+        Assert.NotEmpty(suspend);
+        Assert.All(suspend, r => Assert.EndsWith(BillingPermissions.OrganizationsSuspend, r.Policy));
+        var src = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "../../../../../Admin/Controllers/AdminOrganizationsController.cs"));
+        Assert.Contains("request.Status is not null && !await HoldsAsync(ConsolePolicies.OrganizationsSuspend)", src);
+        Assert.Contains("EnsureApprovedPlanAsync", src);
     }
 
     [Fact]

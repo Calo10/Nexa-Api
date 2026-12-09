@@ -120,6 +120,14 @@ public class OrganizationsService : IOrganizationsService
         return await GetAsync(orgId, cancellationToken);
     }
 
+    /// <summary>An approved commercial plan is one of the published catalog: active, public and not a custom (negotiated) plan.</summary>
+    public async Task EnsureApprovedPlanAsync(Guid planId, CancellationToken cancellationToken = default)
+    {
+        var plan = await _billingCatalog.GetPlanAsync(planId, cancellationToken) ?? throw AdminApiException.BadRequest("Plan not found.");
+        if (!plan.IsActive || !plan.IsPublic || plan.IsCustom)
+            throw AdminApiException.Forbidden("Only approved commercial plans (active, public, not custom) can be assigned with this permission.");
+    }
+
     public async Task<OrganizationDetailDto> UpsertProductSubscriptionAsync(Guid orgId, string productKey, UpsertSubscriptionRequest request, CancellationToken cancellationToken = default)
     {
         _ = await _organizations.GetByIdAsync(orgId, cancellationToken) ?? throw AdminApiException.NotFound("Organization not found.");

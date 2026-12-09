@@ -129,7 +129,10 @@ public class AdminAuthorizationTests
     [Fact]
     public void Role_defaults_never_grant_writes_to_non_superadmins()
     {
-        foreach (var role in new[] { "admin", "viewer", "owner", "", null })
+        // Owner-approved policy (Phase 9.1.B): Admin = every read + organizations.manage + subscriptions.assign. Nothing else is a write.
+        var approvedAdminWrites = new[] { BillingPermissions.OrganizationsManage, BillingPermissions.SubscriptionsAssign };
+        Assert.Equal(approvedAdminWrites.OrderBy(x => x), BillingPermissions.ForRole("admin").Where(p => !p.EndsWith(".read", StringComparison.Ordinal)).OrderBy(x => x));
+        foreach (var role in new[] { "viewer", "owner", "", null })
             Assert.DoesNotContain(BillingPermissions.ForRole(role), p => !p.EndsWith(".read", StringComparison.Ordinal));
         Assert.Empty(BillingPermissions.ForRole("owner"));
     }
