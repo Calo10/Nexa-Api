@@ -1,6 +1,6 @@
 # Phase 9.1.B: administrative security corrections
 
-Status: F4/F1/F2/F5 (Nexa-Api #10) and F3 (Nexa-Web #3) are **merged and deployed to Azure dev and accepted**. The approved permission identifiers are in Nexa-Api #11 (draft, not merged). 9.1.B is not complete. 9.1.C has not started.
+Status: F4/F1/F2/F5 (Nexa-Api #10) and F3 (Nexa-Web #3) are **merged and deployed to Azure dev and accepted**. The approved permission identifiers (Nexa-Api #11) are also **merged, deployed and accepted on Azure dev**. 9.1.B is not complete. 9.1.C has not started.
 
 ## 1. Authorization policy and its mapping to the existing 19 permissions
 
@@ -121,7 +121,7 @@ Costs of the shared B1 plan are unchanged; no new infrastructure is proposed her
 * Browser (deployed nexa-web-dev, 3 roles x EN/ES x desktop/mobile): 72/72. Platform pages follow the matrix (allowed load clean; denied are refused with 403 and degrade without errors).
 * F3 on the deployed site: stripe-events page rendered, overflow 0 at 320, 375, 390, 768 and 1440 px in EN and ES.
 
-## 10. Approved permission identifiers (Nexa-Api #11, draft)
+## 10. Approved permission identifiers (Nexa-Api #11, merged and accepted on Azure dev)
 
 | Identifier | Default holders | Routes |
 |---|---|---|
@@ -134,3 +134,8 @@ Costs of the shared B1 plan are unchanged; no new infrastructure is proposed her
 Role defaults after #11: superadmin 24, admin 11 (9 reads + organizations.manage + subscriptions.assign), viewer 3. `subscriptions.manage` covers `assign`; suspension no longer rides on `subscriptions.manage`.
 
 **Open definition for the owner:** `agreements.manage_ordinary` is deliberately not granted to Admin. The code has no commercial bounds for agreements (maximum discount, minimum term, allowed plans, price floors), so granting it would let Admin create arbitrary terms. Provide the bounds and the permission will be granted with server-side enforcement. Note LeadSphere plans are all unpublished (commercial gate), so Admin cannot assign them.
+
+### Azure dev acceptance of #11
+
+* API: 69/70 in the full run; the one failure was my snapshot query (a column that does not exist) and a legitimate audit entry from the Admin-allowed empty PATCH. After fixing the harness the write phase passes 11/11 (Admin has exactly 4 authorized write routes; every other write is 403 with no database or audit change). All 19 policy controls pass: Admin creates and edits organizations, cannot suspend (not even with a no-op status field), assigns approved plans on both APIs, is refused on non-public plans on both APIs with no change, cannot suspend or unsuspend, delete organizations, add members, change platform prices or publish plans; superadmin can suspend, reactivate and assign any plan.
+* Browser (deployed): 72/72. Synthetic data removed (1 admin, 0 organizations, 0 users).
