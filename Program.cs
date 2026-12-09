@@ -1,3 +1,6 @@
+using Azure.Monitor.OpenTelemetry.AspNetCore;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Trace;
 using NexaApi.Admin;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,6 +12,16 @@ using NexaApi.Services;
 using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Telemetry export (Phase 9.1.B): only when an Application Insights connection string is configured (APPLICATIONINSIGHTS_CONNECTION_STRING).
+// Exports the "Nexa.Billing" meter and activity source plus ASP.NET Core request telemetry. No secrets, tokens or customer data are tagged.
+if (!string.IsNullOrWhiteSpace(builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"]))
+{
+    builder.Services.AddOpenTelemetry()
+        .UseAzureMonitor()
+        .WithMetrics(m => m.AddMeter(NexaApi.Billing.Services.BillingMetrics.MeterName))
+        .WithTracing(t => t.AddSource(NexaApi.Billing.Services.BillingMetrics.MeterName));
+}
 
 // Add services to the container.
 builder.Services.AddControllers();
