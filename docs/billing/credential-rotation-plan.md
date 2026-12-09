@@ -49,3 +49,21 @@ The detailed assessment (whether the credentials remain valid, which application
 * the general sequence of §3 applies (regenerate the secondary key, move every consumer to it, restart, validate, regenerate the primary key, confirm the old value is rejected, then move the replacement to Key Vault references).
 
 **Related configuration finding (not a credential):** `AI__AzureOpenAI__Endpoint` is still the placeholder `https://your-resource.openai.azure.com` in `leadsphere-api-prod`, and the configured deployment does not exist in the resource. In development this was the root cause of `config_validation_unavailable` and was corrected there only (endpoint, deployment, metering map). Production should receive the same change in a maintenance window.
+
+
+## 7. Rotation executed (2026-12-08)
+
+The owner authorized a coordinated rotation. It was performed in the safe order: the unused secondary key was regenerated first, every consuming app was moved to it and restarted (development first, validated, then production), and only then the primary key was regenerated.
+
+* The previously exposed Storage and Azure OpenAI values are now **rejected** by their services; the replacement keys are accepted.
+* One additional consuming app was found during the scan and was migrated with the others.
+* Remaining hardening (not blocking): move the replacement values to Key Vault references, remove the placeholder `appsettings.json` values in a normal commit, and update any copy held outside Azure (CI secrets, local files). Git history is not rewritten.
+* Details of the affected apps are held privately.
+
+### 7.1 Audit and follow-up (2026-12-08)
+
+* CI secrets of every product repository hold only deployment identity identifiers (OIDC); no storage or AI keys were found there.
+* An untracked local development file held a copy of an old value. It is git-ignored and now stale; developers must refresh local files.
+* Hardcoded values are being removed from `appsettings.json` through corrective draft pull requests (Document Function PR 14). Git history is not rewritten.
+* **Second finding:** application settings files of other repositories also commit service-to-service API keys. Draft corrective PRs are open. These keys were **not** rotated: rotation needs explicit owner authorization and is tracked as gate T23.
+* Key Vault references remain a documented improvement; no resources were created.

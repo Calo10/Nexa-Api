@@ -92,7 +92,7 @@ Legend: ✅ done and verified in Phase 7 · 🟡 done, with a caveat · ❌ open
 
 | # | Item | Status |
 |---|---|---|
-| T18 | Rotate the Document Function credentials (see `credential-rotation-plan.md` §6; assessment held privately). Affects shared and production settings | ❌ required, needs explicit authorization |
+| T18 | Rotate the exposed Document Function credentials (`credential-rotation-plan.md` §7) | ✅ rotated 2026-12-08; follow-up: Key Vault references, placeholder cleanup |
 | T19 | Production AI configuration: replace the placeholder `AI__AzureOpenAI__Endpoint` and the nonexistent deployment in `leadsphere-api-prod`; add the metering map | ❌ |
 | T20 | Production `leadsphere-signal-jobs-prod` queue (new Azure resource) and correct telemetry wiring of the prod Prospecting function | ❌ needs approval |
 | T21 | Application Insights connection on every backend (done in development with existing components) | 🟡 dev only |
@@ -100,3 +100,12 @@ Legend: ✅ done and verified in Phase 7 · 🟡 done, with a caveat · ❌ open
 
 * **Removed from the gates:** existing-customer migration and inventory (T9, C7): no active customers.
 * Default rollout mode stays Disabled; nothing is published.
+
+
+### Additional gates (9.1.B follow-up, 2026-12-08)
+
+| # | Item | Status |
+|---|---|---|
+| T23 | Service-to-service API keys committed in application settings files: rotate (distinct per environment) after owner authorization, then merge the corrective draft PRs | ❌ needs explicit authorization |
+| T24 | Production Prospecting telemetry is wired to the development Application Insights component and its signal queue is missing (T20): correct before publishing LeadSphere signals; no production change made in 9.1.B | ❌ gate |
+| T25 | Key Vault references for all secrets (documented improvement; no resources created in 9.1.B) | 🟡 recommended |
