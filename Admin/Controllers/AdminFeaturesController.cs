@@ -20,11 +20,13 @@ public class AdminFeaturesController : ControllerBase
         _catalogService = catalogService;
     }
 
+    [Authorize(Policy = ConsolePolicies.PlansRead)]
     [HttpGet]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(List<FeatureDto>))]
     public async Task<IActionResult> List(CancellationToken cancellationToken) =>
         Ok(await _catalogService.ListFeaturesAsync(cancellationToken));
 
+    [Authorize(Policy = ConsolePolicies.FeaturesManage)]
     [HttpPost]
     [ProducesResponseType(StatusCodes.Status201Created, Type = typeof(FeatureDto))]
     public async Task<IActionResult> Create([FromBody] CreateFeatureRequest request, CancellationToken cancellationToken)
@@ -33,10 +35,12 @@ public class AdminFeaturesController : ControllerBase
         return Created($"/api/features/{feature.Key}", feature);
     }
 
+    [Authorize(Policy = ConsolePolicies.FeaturesManage)]
     [HttpPatch("{key}")]
     public async Task<IActionResult> Update(string key, [FromBody] UpdateFeatureRequest request, CancellationToken cancellationToken) =>
         Ok(await _catalogService.UpdateFeatureAsync(key, request, cancellationToken));
 
+    [Authorize(Policy = ConsolePolicies.FeaturesManage)]
     [HttpDelete("{key}")]
     public async Task<IActionResult> Delete(string key, CancellationToken cancellationToken)
     {

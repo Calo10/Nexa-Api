@@ -33,12 +33,14 @@ public class AdminBillingController : ControllerBase
     private readonly StripeWebhookProcessor _webhooks;
     private readonly BillingMaintenanceWorker? _maintenance;
     private readonly BillingAccountService _account;
+    private readonly Microsoft.AspNetCore.Authorization.IAuthorizationService _authorization;
 
     public AdminBillingController(BillingCatalogRepository catalog, OrgBillingRepository orgs, BillingAdminService admin, EntitlementService entitlements,
         UsageService usage, CreditService credits, CatalogSyncService sync, WebhookEventStore events, StripeWebhookProcessor webhooks,
-        IEnumerable<IHostedService> hosted, BillingAccountService account)
+        IEnumerable<IHostedService> hosted, BillingAccountService account, Microsoft.AspNetCore.Authorization.IAuthorizationService authorization)
     {
         _account = account;
+        _authorization = authorization;
         _catalog = catalog;
         _orgs = orgs;
         _admin = admin;
@@ -159,7 +161,7 @@ public class AdminBillingController : ControllerBase
     [HttpPut("orgs/{orgId:guid}/products/{product}/overrides/{featureKey}")]
     public async Task<IActionResult> SetOverride(Guid orgId, string product, string featureKey, [FromBody] OverrideRequest body, CancellationToken ct)
     {
-        await _admin.SetOverrideAsync(orgId, product.ToLowerInvariant(), featureKey, body.Value.GetRawText(), body.EffectiveFrom, body.ExpiresAt, body.Reason, Actor, ct);
+        await _admin.SetOverrideAsync(orgId, product.ToLowerInvariant(), featureKey, OverrideInput.Raw(body.Value), body.EffectiveFrom, body.ExpiresAt, body.Reason, Actor, ct);
         return NoContent();
     }
 
@@ -171,7 +173,7 @@ public class AdminBillingController : ControllerBase
         return NoContent();
     }
 
-    [Authorize(Policy = BillingPolicies.SubscriptionsManage)]
+    [Authorize(Policy = BillingPolicies.OrganizationsSuspend)]
     [HttpPost("orgs/{orgId:guid}/products/{product}/suspend")]
     public async Task<IActionResult> Suspend(Guid orgId, string product, [FromBody] SuspendRequest body, CancellationToken ct)
     {
@@ -179,7 +181,7 @@ public class AdminBillingController : ControllerBase
         return NoContent();
     }
 
-    [Authorize(Policy = BillingPolicies.SubscriptionsManage)]
+    [Authorize(Policy = BillingPolicies.OrganizationsSuspend)]
     [HttpPost("orgs/{orgId:guid}/products/{product}/unsuspend")]
     public async Task<IActionResult> Unsuspend(Guid orgId, string product, CancellationToken ct)
     {
@@ -187,11 +189,16 @@ public class AdminBillingController : ControllerBase
         return NoContent();
     }
 
-    [Authorize(Policy = BillingPolicies.SubscriptionsManage)]
+    [Authorize(Policy = BillingPolicies.SubscriptionsAssign)]
     [HttpPost("orgs/{orgId:guid}/products/{product}/manual-plan")]
-    public async Task<IActionResult> ManualPlan(Guid orgId, string product, [FromBody] ManualPlanRequest body, CancellationToken ct) =>
-        Ok(await _admin.AssignManualPlanAsync(orgId, product.ToLowerInvariant(), body.PlanKey, body.Interval, body.Status, body.PeriodEnd, body.ContractStartsAt,
+    public async Task<IActionResult> ManualPlan(Guid orgId, string product, [FromBody] ManualPlanRequest body, CancellationToken ct)
+    {
+        // subscriptions.assign alone may only assign approved commercial plans; subscriptions.manage may assign any plan.
+        if (!(await _authorization.AuthorizeAsync(User, BillingPolicies.SubscriptionsManage)).Succeeded)
+            await _admin.EnsureApprovedPlanAsync(product.ToLowerInvariant(), body.PlanKey, ct);
+        return Ok(await _admin.AssignManualPlanAsync(orgId, product.ToLowerInvariant(), body.PlanKey, body.Interval, body.Status, body.PeriodEnd, body.ContractStartsAt,
             body.ContractEndsAt, body.Reason, Actor, ct));
+    }
 
     /// <summary>Sets a recurring add-on for an org (published or not; manual subscriptions without Stripe). Quantity 0 removes it.</summary>
     [Authorize(Policy = BillingPolicies.AddonsManage)]
@@ -295,4 +302,15 @@ public class AdminBillingController : ControllerBase
         if (_maintenance is null) throw new BillingException(409, "maintenance_disabled", "The billing maintenance worker is disabled.");
         return Ok(await _maintenance.RunOnceAsync(ct));
     }
+}
+
+/// <summary>Turns the optional JSON value of an override request into text, rejecting what cannot be a value (client error, never a 500).</summary>
+public static class OverrideInput
+{
+    public static string Raw(System.Text.Json.JsonElement value) => value.ValueKind switch
+    {
+        System.Text.Json.JsonValueKind.Undefined => throw BillingException.BadRequest("value is required, e.g. {\"limit\": 10} or {\"enabled\": true}."),
+        System.Text.Json.JsonValueKind.Null => throw BillingException.BadRequest("value cannot be null."),
+        _ => value.GetRawText(),
+    };
 }

@@ -36,6 +36,9 @@ public static class AdminSeeder
         using var scope = services.CreateScope();
         var repo = scope.ServiceProvider.GetRequiredService<IPlatformAdminsRepository>();
         var id = await repo.UpsertAsync(email, fullName, role, BCrypt.Net.BCrypt.HashPassword(password, workFactor: 12));
+        using (var scope2 = services.CreateScope())
+        using (var c = scope2.ServiceProvider.GetRequiredService<IDbConnectionFactory>().CreateConnection())
+            await AdminLifecycleCli.WriteAuditAsync(c, "admin.security.admin_provisioned", id, $"cli:{Environment.UserName}", new { role });
         Console.WriteLine($"Platform admin ready: {email} ({role}) id={id}");
         return 0;
     }

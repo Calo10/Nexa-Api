@@ -20,16 +20,19 @@ public class PlansController : ControllerBase
         _plansService = plansService;
     }
 
+    [Authorize(Policy = ConsolePolicies.PlansRead)]
     [HttpGet]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(List<PlanDto>))]
     public async Task<IActionResult> List(CancellationToken cancellationToken) =>
         Ok(await _plansService.ListAsync(cancellationToken));
 
+    [Authorize(Policy = ConsolePolicies.PlansRead)]
     [HttpGet("{planId:guid}")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(PlanDto))]
     public async Task<IActionResult> Get(Guid planId, CancellationToken cancellationToken) =>
         Ok(await _plansService.GetAsync(planId, cancellationToken));
 
+    [Authorize(Policy = ConsolePolicies.PlansManage)]
     [HttpPost]
     [ProducesResponseType(StatusCodes.Status201Created, Type = typeof(PlanDto))]
     public async Task<IActionResult> Create([FromBody] UpsertPlanRequest request, CancellationToken cancellationToken)
@@ -38,10 +41,12 @@ public class PlansController : ControllerBase
         return Created($"/api/plans/{plan.Id}", plan);
     }
 
+    [Authorize(Policy = ConsolePolicies.PlansManage)]
     [HttpPut("{planId:guid}")]
     public async Task<IActionResult> Update(Guid planId, [FromBody] UpsertPlanRequest request, CancellationToken cancellationToken) =>
         Ok(await _plansService.UpdateAsync(planId, request, cancellationToken));
 
+    [Authorize(Policy = ConsolePolicies.PlansManage)]
     [HttpDelete("{planId:guid}")]
     public async Task<IActionResult> Delete(Guid planId, CancellationToken cancellationToken)
     {
@@ -49,6 +54,7 @@ public class PlansController : ControllerBase
         return NoContent();
     }
 
+    [Authorize(Policy = ConsolePolicies.FeaturesManage)]
     [HttpPut("{planId:guid}/features")]
     public async Task<IActionResult> ReplaceFeatures(Guid planId, [FromBody] ReplacePlanFeaturesRequest request, CancellationToken cancellationToken) =>
         Ok(await _plansService.ReplaceFeaturesAsync(planId, request, cancellationToken));

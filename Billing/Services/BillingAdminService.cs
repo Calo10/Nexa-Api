@@ -143,6 +143,15 @@ public partial class BillingAdminService
     /// Assigns a plan without Stripe (billing_mode = manual): invoiced outside Stripe, pilots, internal orgs.
     /// Upgrades apply now; downgrades of an active manual subscription wait for the end of the current period.
     /// </summary>
+    /// <summary>An approved commercial plan is a published one: active, public and not custom (negotiated). Used to bound subscriptions.assign.</summary>
+    public async Task EnsureApprovedPlanAsync(string product, string planKey, CancellationToken ct)
+    {
+        var plan = await _catalog.GetPlanByKeyAsync(planKey, ct);
+        if (plan is null || !string.Equals(plan.ProductKey, product, StringComparison.OrdinalIgnoreCase)) throw BillingException.NotFound($"Plan '{planKey}' not found for {product}.");
+        if (!plan.IsActive || !plan.IsPublic || plan.IsCustom)
+            throw new BillingException(403, "plan_not_approved", "Only approved commercial plans (active, public, not custom) can be assigned with subscriptions.assign.");
+    }
+
     public async Task<object> AssignManualPlanAsync(Guid orgId, string product, string planKey, string interval, string status, DateTimeOffset? periodEnd,
         DateTimeOffset? contractStartsAt, DateTimeOffset? contractEndsAt, string reason, string actor, CancellationToken ct)
     {

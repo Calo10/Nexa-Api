@@ -1,3 +1,6 @@
+using Azure.Monitor.OpenTelemetry.AspNetCore;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Trace;
 using NexaApi.Admin;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,6 +12,16 @@ using NexaApi.Services;
 using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Telemetry export (Phase 9.1.B): only when an Application Insights connection string is configured (APPLICATIONINSIGHTS_CONNECTION_STRING).
+// Exports the "Nexa.Billing" meter and activity source plus ASP.NET Core request telemetry. No secrets, tokens or customer data are tagged.
+if (!string.IsNullOrWhiteSpace(builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"]))
+{
+    builder.Services.AddOpenTelemetry()
+        .UseAzureMonitor()
+        .WithMetrics(m => m.AddMeter(NexaApi.Billing.Services.BillingMetrics.MeterName))
+        .WithTracing(t => t.AddSource(NexaApi.Billing.Services.BillingMetrics.MeterName));
+}
 
 // Add services to the container.
 builder.Services.AddControllers();
@@ -223,6 +236,13 @@ var app = builder.Build();
 if (args.Length > 0 && args[0] == "seed-admin")
 {
     Environment.ExitCode = await NexaApi.Admin.Services.AdminSeeder.RunAsync(app.Services, args[1..]);
+    return;
+}
+
+// CLI: dotnet run -- disable-admin <email> "<reason>" | enable-admin <email> "<reason>"  (audited; effective on the next request)
+if (args.Length > 0 && args[0] is "disable-admin" or "enable-admin")
+{
+    Environment.ExitCode = await NexaApi.Admin.Services.AdminLifecycleCli.RunAsync(app.Services, args[0], args[1..]);
     return;
 }
 

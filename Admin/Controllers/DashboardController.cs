@@ -20,6 +20,7 @@ public class DashboardController : ControllerBase
         _dashboardService = dashboardService;
     }
 
+    [Authorize(Policy = ConsolePolicies.DashboardRead)]
     [HttpGet]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(DashboardDto))]
     public async Task<IActionResult> Get(CancellationToken cancellationToken) =>

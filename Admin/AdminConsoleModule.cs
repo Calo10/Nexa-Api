@@ -46,6 +46,8 @@ public static class AdminConsoleModule
         services.AddSingleton<IJwtTokenService, JwtTokenService>();
         services.AddSingleton<IBillingTokenService, BillingTokenService>();
         services.AddScoped<IAuthService, AuthService>();
+        services.AddScoped<ISecurityAuditService, SecurityAuditService>();
+        services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationMiddlewareResultHandler, AdminAuditAuthorizationResultHandler>();
         services.AddScoped<ILicenseResolver, LicenseResolver>();
         services.AddScoped<IProductCatalogService, ProductCatalogService>();
         services.AddScoped<IPlansService, PlansService>();
@@ -74,6 +76,8 @@ public static class AdminConsoleModule
                 ValidAudience = jwt["Audience"] ?? "nexa-admin-web",
                 // A random key per process when unconfigured: no token can validate, so every console call is rejected.
                 IssuerSigningKey = new SymmetricSecurityKey(enabled ? Encoding.UTF8.GetBytes(secret!) : Guid.NewGuid().ToByteArray().Concat(Guid.NewGuid().ToByteArray()).ToArray()),
+                // Tagged with the scheme so BillingPermissionHandler can tell a console session from any other bearer identity.
+                AuthenticationType = AdminConsoleAuth.Scheme,
                 NameClaimType = "email",
                 RoleClaimType = "role",
                 ClockSkew = TimeSpan.FromMinutes(2)
@@ -87,6 +91,17 @@ public static class AdminConsoleModule
             options.AddPolicy(AdminConsoleAuth.Policy, new AuthorizationPolicyBuilder(AdminConsoleAuth.Scheme)
                 .RequireAuthenticatedUser()
                 .AddRequirements(new PlatformAdminRequirement())
+                .Build());
+            // One policy per billing permission for the console session, backed by the SAME requirement, handler, directory and role defaults
+            // as /v1/admin/billing, so an operation needs the same permission whichever route performs it.
+            foreach (var permission in NexaApi.Billing.Auth.BillingPermissions.All)
+                options.AddPolicy(NexaApi.Billing.Auth.BillingPermissions.ConsolePermissionPolicy(permission), new AuthorizationPolicyBuilder(AdminConsoleAuth.Scheme)
+                    .RequireAuthenticatedUser()
+                    .AddRequirements(new PlatformAdminRequirement(), new NexaApi.Billing.Auth.BillingPermissionRequirement(permission))
+                    .Build());
+            options.AddPolicy(NexaApi.Billing.Auth.BillingPermissions.ConsoleSuperadminPolicy, new AuthorizationPolicyBuilder(AdminConsoleAuth.Scheme)
+                .RequireAuthenticatedUser()
+                .AddRequirements(new PlatformAdminRequirement(), new NexaApi.Billing.Auth.BillingSuperadminRequirement())
                 .Build());
         });
 
