@@ -159,7 +159,7 @@ public class AdminBillingController : ControllerBase
     [HttpPut("orgs/{orgId:guid}/products/{product}/overrides/{featureKey}")]
     public async Task<IActionResult> SetOverride(Guid orgId, string product, string featureKey, [FromBody] OverrideRequest body, CancellationToken ct)
     {
-        await _admin.SetOverrideAsync(orgId, product.ToLowerInvariant(), featureKey, body.Value.GetRawText(), body.EffectiveFrom, body.ExpiresAt, body.Reason, Actor, ct);
+        await _admin.SetOverrideAsync(orgId, product.ToLowerInvariant(), featureKey, OverrideInput.Raw(body.Value), body.EffectiveFrom, body.ExpiresAt, body.Reason, Actor, ct);
         return NoContent();
     }
 
@@ -295,4 +295,15 @@ public class AdminBillingController : ControllerBase
         if (_maintenance is null) throw new BillingException(409, "maintenance_disabled", "The billing maintenance worker is disabled.");
         return Ok(await _maintenance.RunOnceAsync(ct));
     }
+}
+
+/// <summary>Turns the optional JSON value of an override request into text, rejecting what cannot be a value (client error, never a 500).</summary>
+public static class OverrideInput
+{
+    public static string Raw(System.Text.Json.JsonElement value) => value.ValueKind switch
+    {
+        System.Text.Json.JsonValueKind.Undefined => throw BillingException.BadRequest("value is required, e.g. {\"limit\": 10} or {\"enabled\": true}."),
+        System.Text.Json.JsonValueKind.Null => throw BillingException.BadRequest("value cannot be null."),
+        _ => value.GetRawText(),
+    };
 }

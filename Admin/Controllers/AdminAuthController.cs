@@ -15,9 +15,11 @@ public class AdminAuthController : ControllerBase
 {
     private readonly IAuthService _authService;
     private readonly IBillingTokenService _billingTokens;
+    private readonly ISecurityAuditService _security;
 
-    public AdminAuthController(IAuthService authService, IBillingTokenService billingTokens)
+    public AdminAuthController(IAuthService authService, IBillingTokenService billingTokens, ISecurityAuditService security)
     {
+        _security = security;
         _authService = authService;
         _billingTokens = billingTokens;
     }
@@ -59,6 +61,7 @@ public class AdminAuthController : ControllerBase
         var user = await _authService.GetCurrentAsync(cancellationToken);
         if (user is null) return Unauthorized(new { error = "Session is no longer valid." });
         var (token, expiresAt) = _billingTokens.Issue(user.Id, user.Email, user.FullName, user.Role);
+        await _security.BillingTokenIssuedAsync(user.Id, cancellationToken);
         Response.Headers.CacheControl = "no-store";
         return Ok(new { token, expiresAt });
     }

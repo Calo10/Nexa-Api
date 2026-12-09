@@ -20,6 +20,7 @@ public class AuditController : ControllerBase
         _auditService = auditService;
     }
 
+    [Authorize(Policy = ConsolePolicies.AuditRead)]
     [HttpGet]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(List<AuditEntryDto>))]
     public async Task<IActionResult> List([FromQuery] Guid? orgId, [FromQuery] string? action, [FromQuery] int take = 100, CancellationToken cancellationToken = default) =>

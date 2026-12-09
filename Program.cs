@@ -226,6 +226,13 @@ if (args.Length > 0 && args[0] == "seed-admin")
     return;
 }
 
+// CLI: dotnet run -- disable-admin <email> "<reason>" | enable-admin <email> "<reason>"  (audited; effective on the next request)
+if (args.Length > 0 && args[0] is "disable-admin" or "enable-admin")
+{
+    Environment.ExitCode = await NexaApi.Admin.Services.AdminLifecycleCli.RunAsync(app.Services, args[0], args[1..]);
+    return;
+}
+
 // CLI: dotnet run -- grant-billing <email> <bundle|permission> "<reason>" | revoke-billing <email> <bundle|permission> | list-billing <email>
 if (args.Length > 0 && args[0] is "grant-billing" or "revoke-billing" or "list-billing")
 {

@@ -25,7 +25,11 @@ public class PlatformAdminAuthOptions
     public string SigningKey { get; set; } = "";
     /// <summary>Tokens living longer than this are rejected even if signed (they must be short-lived).</summary>
     public int MaxTokenLifetimeMinutes { get; set; } = 30;
-    public int PermissionCacheSeconds { get; set; } = 30;
+    /// <summary>
+    /// 0 (default) = status and permissions are read from the database on every request, so disabling an administrator or changing a permission
+    /// takes effect on the next request, on every API instance. A value above 0 trades that guarantee for fewer queries and is not recommended.
+    /// </summary>
+    public int PermissionCacheSeconds { get; set; } = 0;
 }
 
 public static class PlatformAdminAuth

@@ -21,6 +21,7 @@ public class LicensesController : ControllerBase
     }
 
     /// <summary>Organizations × products matrix with the effective license and where it comes from.</summary>
+    [Authorize(Policy = ConsolePolicies.SubscriptionsRead)]
     [HttpGet]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(LicenseMatrixDto))]
     public async Task<IActionResult> Get(CancellationToken cancellationToken) =>
