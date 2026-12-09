@@ -22,10 +22,11 @@ public static class ConsolePolicies
     public const string OrganizationsRead = P + BillingPermissions.OrganizationsRead;
     public const string OverridesManage = P + BillingPermissions.OverridesManage;
     public const string AuditRead = P + BillingPermissions.AuditRead;
+    public const string OrganizationsManage = P + BillingPermissions.OrganizationsManage;
+    public const string OrganizationsSuspend = P + BillingPermissions.OrganizationsSuspend;
+    public const string SubscriptionsAssign = P + BillingPermissions.SubscriptionsAssign;
+    public const string UsersManage = P + BillingPermissions.UsersManage;
 
-    /// <summary>
-    /// No granular permission exists for these operations (create or edit organizations and members, organization status changes and
-    /// deletion, customer account operations). Interim rule: superadmin only. Pending owner decision on new permission identifiers.
-    /// </summary>
+    /// <summary>Destructive or platform-level operations with no delegable permission (organization deletion). Superadmin only.</summary>
     public const string SuperadminOnly = BillingPermissions.ConsoleSuperadminPolicy;
 }

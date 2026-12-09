@@ -9,6 +9,7 @@ public interface IOrganizationsService
     Task<OrganizationDetailDto> CreateAsync(CreateOrganizationRequest request, CancellationToken cancellationToken = default);
     Task<OrganizationDetailDto> UpdateAsync(Guid orgId, UpdateOrganizationRequest request, CancellationToken cancellationToken = default);
 
+    Task EnsureApprovedPlanAsync(Guid planId, CancellationToken cancellationToken = default);
     Task<OrganizationDetailDto> UpsertProductSubscriptionAsync(Guid orgId, string productKey, UpsertSubscriptionRequest request, CancellationToken cancellationToken = default);
     Task<OrganizationDetailDto> DeleteProductSubscriptionAsync(Guid orgId, string productKey, CancellationToken cancellationToken = default);
 

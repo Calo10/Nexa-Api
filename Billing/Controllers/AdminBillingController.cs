@@ -33,12 +33,14 @@ public class AdminBillingController : ControllerBase
     private readonly StripeWebhookProcessor _webhooks;
     private readonly BillingMaintenanceWorker? _maintenance;
     private readonly BillingAccountService _account;
+    private readonly Microsoft.AspNetCore.Authorization.IAuthorizationService _authorization;
 
     public AdminBillingController(BillingCatalogRepository catalog, OrgBillingRepository orgs, BillingAdminService admin, EntitlementService entitlements,
         UsageService usage, CreditService credits, CatalogSyncService sync, WebhookEventStore events, StripeWebhookProcessor webhooks,
-        IEnumerable<IHostedService> hosted, BillingAccountService account)
+        IEnumerable<IHostedService> hosted, BillingAccountService account, Microsoft.AspNetCore.Authorization.IAuthorizationService authorization)
     {
         _account = account;
+        _authorization = authorization;
         _catalog = catalog;
         _orgs = orgs;
         _admin = admin;
@@ -171,7 +173,7 @@ public class AdminBillingController : ControllerBase
         return NoContent();
     }
 
-    [Authorize(Policy = BillingPolicies.SubscriptionsManage)]
+    [Authorize(Policy = BillingPolicies.OrganizationsSuspend)]
     [HttpPost("orgs/{orgId:guid}/products/{product}/suspend")]
     public async Task<IActionResult> Suspend(Guid orgId, string product, [FromBody] SuspendRequest body, CancellationToken ct)
     {
@@ -179,7 +181,7 @@ public class AdminBillingController : ControllerBase
         return NoContent();
     }
 
-    [Authorize(Policy = BillingPolicies.SubscriptionsManage)]
+    [Authorize(Policy = BillingPolicies.OrganizationsSuspend)]
     [HttpPost("orgs/{orgId:guid}/products/{product}/unsuspend")]
     public async Task<IActionResult> Unsuspend(Guid orgId, string product, CancellationToken ct)
     {
@@ -187,11 +189,16 @@ public class AdminBillingController : ControllerBase
         return NoContent();
     }
 
-    [Authorize(Policy = BillingPolicies.SubscriptionsManage)]
+    [Authorize(Policy = BillingPolicies.SubscriptionsAssign)]
     [HttpPost("orgs/{orgId:guid}/products/{product}/manual-plan")]
-    public async Task<IActionResult> ManualPlan(Guid orgId, string product, [FromBody] ManualPlanRequest body, CancellationToken ct) =>
-        Ok(await _admin.AssignManualPlanAsync(orgId, product.ToLowerInvariant(), body.PlanKey, body.Interval, body.Status, body.PeriodEnd, body.ContractStartsAt,
+    public async Task<IActionResult> ManualPlan(Guid orgId, string product, [FromBody] ManualPlanRequest body, CancellationToken ct)
+    {
+        // subscriptions.assign alone may only assign approved commercial plans; subscriptions.manage may assign any plan.
+        if (!(await _authorization.AuthorizeAsync(User, BillingPolicies.SubscriptionsManage)).Succeeded)
+            await _admin.EnsureApprovedPlanAsync(product.ToLowerInvariant(), body.PlanKey, ct);
+        return Ok(await _admin.AssignManualPlanAsync(orgId, product.ToLowerInvariant(), body.PlanKey, body.Interval, body.Status, body.PeriodEnd, body.ContractStartsAt,
             body.ContractEndsAt, body.Reason, Actor, ct));
+    }
 
     /// <summary>Sets a recurring add-on for an org (published or not; manual subscriptions without Stripe). Quantity 0 removes it.</summary>
     [Authorize(Policy = BillingPolicies.AddonsManage)]

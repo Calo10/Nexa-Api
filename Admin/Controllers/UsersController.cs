@@ -32,22 +32,22 @@ public class UsersController : ControllerBase
     public async Task<IActionResult> Get(Guid userId, CancellationToken cancellationToken) =>
         Ok(await _usersService.GetAsync(userId, cancellationToken));
 
-    [Authorize(Policy = ConsolePolicies.SuperadminOnly)]
+    [Authorize(Policy = ConsolePolicies.UsersManage)]
     [HttpPatch("{userId:guid}")]
     public async Task<IActionResult> Update(Guid userId, [FromBody] UpdateUserRequest request, CancellationToken cancellationToken) =>
         Ok(await _usersService.UpdateAsync(userId, request, cancellationToken));
 
-    [Authorize(Policy = ConsolePolicies.SuperadminOnly)]
+    [Authorize(Policy = ConsolePolicies.UsersManage)]
     [HttpPost("{userId:guid}/unlock")]
     public async Task<IActionResult> Unlock(Guid userId, CancellationToken cancellationToken) =>
         Ok(await _usersService.UnlockAsync(userId, cancellationToken));
 
-    [Authorize(Policy = ConsolePolicies.SuperadminOnly)]
+    [Authorize(Policy = ConsolePolicies.UsersManage)]
     [HttpPost("{userId:guid}/password")]
     public async Task<IActionResult> SetPassword(Guid userId, [FromBody] SetPasswordRequest request, CancellationToken cancellationToken) =>
         Ok(await _usersService.SetPasswordAsync(userId, request.Password, cancellationToken));
 
-    [Authorize(Policy = ConsolePolicies.SuperadminOnly)]
+    [Authorize(Policy = ConsolePolicies.UsersManage)]
     [HttpPost("{userId:guid}/revoke-sessions")]
     public async Task<IActionResult> RevokeSessions(Guid userId, CancellationToken cancellationToken) =>
         Ok(new { revoked = await _usersService.RevokeSessionsAsync(userId, cancellationToken) });
