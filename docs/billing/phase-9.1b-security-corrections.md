@@ -1,6 +1,6 @@
 # Phase 9.1.B: administrative security corrections
 
-Status: **code delivered in draft PRs, not merged, not yet deployed to Azure dev.** 9.1.B is not complete. 9.1.C has not started.
+Status: F4/F1/F2/F5 (Nexa-Api #10) and F3 (Nexa-Web #3) are **merged and deployed to Azure dev and accepted**. The approved permission identifiers are in Nexa-Api #11 (draft, not merged). 9.1.B is not complete. 9.1.C has not started.
 
 ## 1. Authorization policy and its mapping to the existing 19 permissions
 
@@ -50,10 +50,10 @@ Fix (PR Nexa-Api #10): policies `console-perm:<permission>` and `console-superad
 
 | ID | Status | Correction |
 |---|---|---|
-| F1 | Code done, local 53/53, Azure pending | `PermissionCacheSeconds` default 30 to 0, status and permissions are read per request on every instance, existing JWTs and billing tokens are re-evaluated. Audited `disable-admin` / `enable-admin` CLI. Measured locally: refusal on the next request (1.5 s including the call) for both APIs |
+| F1 | **Deployed and verified on Azure dev** | `PermissionCacheSeconds` default 30 to 0, status and permissions are read per request on every instance, existing JWTs and billing tokens are re-evaluated. Audited `disable-admin` / `enable-admin` CLI. Measured locally: refusal on the next request (1.5 s including the call) for both APIs |
 | F2 | Code done | Missing or null `value` is 400. The console override validates type and range with the same validator as billing |
-| F3 | PR Nexa-Web #3, validated | KPI card could not shrink in the 2-column grid. `min-w-0` and `break-words`. Overflow before/after: 47/20/12/0/0 px to 0 at 320/375/390/768/1440, EN and ES, production build against nexa-api-dev |
-| F4 | Code done, Azure pending | see section 2 |
+| F3 | **Merged (Nexa-Web #3), deployed, verified on nexa-web-dev** | KPI card could not shrink in the 2-column grid. `min-w-0` and `break-words`. Overflow before/after: 47/20/12/0/0 px to 0 at 320/375/390/768/1440, EN and ES, production build against nexa-api-dev |
+| F4 | **Deployed and verified on Azure dev** | see section 2 |
 | F5 | Code done | `admin.security.*`: login_succeeded, login_failed (e-mail hash, /24 network), login_disabled_account, access_denied (with `privilegeAttempt` for refused writes), billing_token_issued, admin_provisioned, admin_disabled, admin_enabled. Correlation id and timestamp. No passwords, tokens or keys (tested) |
 | F6 | **Not a defect, no code change** | Measured on the deployed app with forged `X-Forwarded-For`, `X-Client-IP`, `X-Real-IP`: audit rows store the real client address in all cases, so the headers are ignored and clients are not grouped under one proxy IP |
 
@@ -114,3 +114,23 @@ Enterprise 12-invoice schedule (4 x $1,500 then 8 x $2,000, total $22,000, 2 use
 | Shared API keys (above) | Rotate in prod | none |
 
 Costs of the shared B1 plan are unchanged; no new infrastructure is proposed here.
+
+## 9. Azure dev acceptance of #10 and #3
+
+* API (nexa-api-dev, 51 controls): 49/51 in the full run; the 2 failures were expired billing tokens in my harness (tokens last at most 30 min, the run is longer). The affected check (equivalent operations on both APIs) was re-run with fresh tokens: viewer and admin 403 on all four. 67 write routes x viewer/admin all 403 with no database row, audit entry or Stripe event; F1 disable, grant, removal and downgrade effective on the next request with previously issued tokens; F2 17 cases; F5 events without secrets.
+* Browser (deployed nexa-web-dev, 3 roles x EN/ES x desktop/mobile): 72/72. Platform pages follow the matrix (allowed load clean; denied are refused with 403 and degrade without errors).
+* F3 on the deployed site: stripe-events page rendered, overflow 0 at 320, 375, 390, 768 and 1440 px in EN and ES.
+
+## 10. Approved permission identifiers (Nexa-Api #11, draft)
+
+| Identifier | Default holders | Routes |
+|---|---|---|
+| `organizations.manage` | superadmin, admin | console create organization, edit name/timezone |
+| `organizations.suspend` | superadmin (and bundle `billing_operator`) | console status change, billing product suspend/unsuspend |
+| `subscriptions.assign` | superadmin, admin | console subscription PUT, billing manual-plan. Without `subscriptions.manage` only **approved** plans (active, public, not custom) |
+| `users.manage` | superadmin | customer members and user account operations |
+| `agreements.manage_ordinary` | none (reserved) | no route yet |
+
+Role defaults after #11: superadmin 24, admin 11 (9 reads + organizations.manage + subscriptions.assign), viewer 3. `subscriptions.manage` covers `assign`; suspension no longer rides on `subscriptions.manage`.
+
+**Open definition for the owner:** `agreements.manage_ordinary` is deliberately not granted to Admin. The code has no commercial bounds for agreements (maximum discount, minimum term, allowed plans, price floors), so granting it would let Admin create arbitrary terms. Provide the bounds and the permission will be granted with server-side enforcement. Note LeadSphere plans are all unpublished (commercial gate), so Admin cannot assign them.
