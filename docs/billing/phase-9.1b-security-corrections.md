@@ -1,0 +1,116 @@
+# Phase 9.1.B: administrative security corrections
+
+Status: **code delivered in draft PRs, not merged, not yet deployed to Azure dev.** 9.1.B is not complete. 9.1.C has not started.
+
+## 1. Authorization policy and its mapping to the existing 19 permissions
+
+| Role | Approved policy | What the current permission set can express today |
+|---|---|---|
+| Superadmin | Everything | All 19 permissions (unchanged) |
+| Admin | View and create organizations, edit ordinary organization data, view subscriptions, assign approved plans, manage ordinary Enterprise agreements, view usage, invoices and reports. Not: platform prices, publishing, sensitive overrides, suspension, administrators and permissions | Only the 9 `.read` permissions (unchanged). The write capabilities have **no permission identifier** |
+| Viewer | Strictly read-only inside approved visibility | `billing.dashboard.read`, `products.read`, `plans.read` (unchanged) |
+
+### Conflict that needs the owner (role matrix NOT changed)
+
+The policy cannot be expressed with the 19 identifiers without inventing semantics:
+
+1. No identifier for organization create or edit (only `organizations.read`).
+2. No identifier for suspension, which today would have to ride on `subscriptions.manage` (that also covers plan assignment, credits and usage adjustments).
+3. No split between "ordinary" and "sensitive" overrides (`overrides.manage`) or between ordinary and special agreements (`custom_agreements.manage`).
+4. No identifier for customer-user operations (password reset, member changes).
+5. "Approved commercial plans" has no definition in the catalog (no flag).
+6. Granting is CLI only (`grant-billing`, `revoke-billing`), there is no permission-management endpoint.
+
+Interim rule applied in code (safe, deny by default): every operation that has no granular permission is **superadmin only**; everything that has one uses it. Consequence: today an Admin cannot create organizations or assign plans through either API. That is stricter than the approved policy and is the intended safe side until the owner decides.
+
+Proposed identifiers (need approval before any change): `organizations.manage` (create, edit ordinary data), `organizations.suspend`, `subscriptions.assign` (approved plans only), `agreements.manage_ordinary`, `users.manage`; Admin default would gain the first, fourth and `subscriptions.assign`.
+
+## 2. F4 root cause and fix
+
+Root cause: the console API under `/api` required only "an active platform admin" (policy `PlatformAdminConsole`), so per-permission enforcement existed only on `/v1/admin/billing/*`. A viewer or admin could create organizations, assign subscriptions, set overrides and suspend organizations through `/api` (measured on Azure dev, all 200/201), while the billing API answered 403 for the same actions.
+
+Fix (PR Nexa-Api #10): policies `console-perm:<permission>` and `console-superadmin` reuse the same `BillingPermissionRequirement`, handler, `IPlatformAdminDirectory` and role defaults. All 37 console actions carry a policy; login stays anonymous; `me`, `billing-token` and `health` keep identity-only checks. Equivalent operations map to the same permission on both APIs (tested).
+
+### Permission to endpoint mapping (console API)
+
+| Permission | Console routes |
+|---|---|
+| `billing.dashboard.read` | dashboard |
+| `products.read` / `products.manage` | products read / product writes |
+| `plans.read` / `plans.manage` | plans read / plan and price writes |
+| `features.manage` | feature writes |
+| `subscriptions.read` | subscriptions and licenses read |
+| `organizations.read` | organization list and detail, users |
+| `subscriptions.manage` | subscription upsert |
+| `overrides.manage` | overrides |
+| `audit.read` | audit |
+| superadmin only | organization create, edit, status, delete, members, user password reset |
+
+## 3. F1 to F6
+
+| ID | Status | Correction |
+|---|---|---|
+| F1 | Code done, local 53/53, Azure pending | `PermissionCacheSeconds` default 30 to 0, status and permissions are read per request on every instance, existing JWTs and billing tokens are re-evaluated. Audited `disable-admin` / `enable-admin` CLI. Measured locally: refusal on the next request (1.5 s including the call) for both APIs |
+| F2 | Code done | Missing or null `value` is 400. The console override validates type and range with the same validator as billing |
+| F3 | PR Nexa-Web #3, validated | KPI card could not shrink in the 2-column grid. `min-w-0` and `break-words`. Overflow before/after: 47/20/12/0/0 px to 0 at 320/375/390/768/1440, EN and ES, production build against nexa-api-dev |
+| F4 | Code done, Azure pending | see section 2 |
+| F5 | Code done | `admin.security.*`: login_succeeded, login_failed (e-mail hash, /24 network), login_disabled_account, access_denied (with `privilegeAttempt` for refused writes), billing_token_issued, admin_provisioned, admin_disabled, admin_enabled. Correlation id and timestamp. No passwords, tokens or keys (tested) |
+| F6 | **Not a defect, no code change** | Measured on the deployed app with forged `X-Forwarded-For`, `X-Client-IP`, `X-Real-IP`: audit rows store the real client address in all cases, so the headers are ignored and clients are not grouped under one proxy IP |
+
+F6 production note: if a reverse proxy, Front Door or Application Gateway is ever placed in front of App Service, the limiter would see the proxy address. That change requires configuring `ForwardedHeaders` with `KnownProxies`/`KnownNetworks`; it must not be enabled with open trust. Document as a 9.1.C prerequisite only if such a front is introduced.
+
+## 4. Regression evidence (local, this branch, dev database)
+
+* 305 unit tests pass. New: route inventory by reflection (84 billing + 37 console routes), every route x 3 roles evaluated with the real handlers, only login anonymous, every write needs `.manage`/`.replay` or superadmin, equivalent operations share a permission, identity kinds not interchangeable, disabled/removed/unknown admin refused, cache default 0, audit minimization.
+* `b91_f4_accept.py --local`: 53/53. 67 write routes x viewer and admin all 403 with no database row and no business audit change and no Stripe event; the named operations (create/edit org, assign, override, suspend, agreement, price, plan, password reset); alternate-route equivalence; manipulated identifiers and swapped token kinds (403/401); read visibility; F2 (17 cases); F1 (disable, grant, remove, downgrade, previous tokens); F5 (events, no secrets, minimization).
+* **Not yet done: the same run against Azure dev and the browser acceptance.** F4 cannot be closed on local evidence.
+
+## 5. T23: coordinated rotation of `Nexa:ApiKey` and `Provisioning:ApiKey`
+
+Inventory (names and short hashes only):
+
+| Credential | Producers (send it) | Validator | Where it lives |
+|---|---|---|---|
+| `Provisioning:ApiKey` | nexthire-api (dev, prod), leadsphere-api (dev, prod) | nexa-api, header `X-Api-Key`, endpoints `/v1/orgs/provision`, account-status and one more | App Settings of nexa-api-dev, nexa-api-prod, nexthire-api-dev/prod, leadsphere-api-dev/prod. **Same value in dev and prod** |
+| `Nexa:ApiKey` | nexthire-api, leadsphere-api (header `X-Nexa-Api-Key`) | **none**, no code validates it (vestigial) | same four apps, same value in dev and prod |
+
+No pipeline YAML writes these settings. Functions (documents, messenger, prospecting) use other credentials and are not consumers.
+
+**Confirmed exposure (reported immediately):** the deployed values of both keys (dev and prod) equal values committed in `Nexthire-Api` (**public** repository, current tip and history) and `Leadsphere-Api` (private). Nexa-Api and the Document, Messenger and Web repos contain none of the compared values. Merging the cleanup PRs does not remove history. Prod rotation is therefore required before 9.1.C, and the repository history of Nexthire-Api must be considered compromised for those two values.
+
+Dev rotation executed (authorized, isolation verified: separate App Settings per app, prod untouched):
+
+* `Provisioning__ApiKey` replaced on nexa-api-dev, nexthire-api-dev, leadsphere-api-dev; `Nexa__ApiKey` on the two dev consumers.
+* Verified: new key accepted by nexa-api-dev (404 for an unknown org means authenticated), old key and no key 401, consumers hold the new value, nexa-api-prod still accepts the old value (not touched), dev apps respond.
+* `Nexa__ApiKey` cannot be verified as "retired value rejected" because nothing validates it.
+* Rollback: restore the previous value, which is still held by the prod apps (same value), with `az webapp config appsettings set`.
+
+Prod procedure (needs separate authorization): generate two new values in the key vault or App Settings, set `Provisioning__ApiKey` on nexa-api-prod first together with nexthire-api-prod and leadsphere-api-prod within the same window (a mismatch only fails provisioning calls, 401), probe with the account-status endpoint, then remove `Nexa:ApiKey` from consumers entirely (no validator). Then purge from the committed files (PRs below) and consider the old values public.
+
+## 6. Corrective PR review
+
+| PR | Purpose | Change | Mergeable | Auto-deploy effect | Risk |
+|---|---|---|---|---|---|
+| Nexa-Web #2 | Add `@types/node` so CI builds | package files (+19) | **already merged** | none | none |
+| Nexthire-Api #55 | Remove committed service keys | `appsettings.json` ApiKey values emptied (+2/-5), also drops the `AdminBootstrap` section | yes, draft | Deploy to dev: settings are provided by App Settings (verified present on dev and prod) so no behavior change. `AdminBootstrap:ApiKey` falls back to `Provisioning:ApiKey` in code | Local development now needs user secrets. History still contains the old values (public repo) |
+| Leadsphere-Api #18 | Same | `appsettings.json` (+2/-2) | yes, draft | same, App Settings present | same, private repo |
+| Document-Function #14 | Remove hardcoded credentials | `appsettings.json`, `Program.cs` adds optional `appsettings.local.json`, README, `.gitignore` (+10/-4) | yes, draft | Function needs `DocumentService__StorageConnectionString` and `DocumentService__AzureOpenAiApiKey` as App Settings: the AI key is present, **the storage connection string setting was not in the inventoried names, verify before merging** | Medium until verified |
+
+Conflicts with admin security corrections: none (different repositories, different files). Dependencies: none among them, none on PR #10. Recommended order: Nexa-Api #10 (after the owner decision) is independent; then Leadsphere-Api #18, Nexthire-Api #55, Document-Function #14 (after confirming the storage setting). Rotate the keys in prod before or together with merging, not after. Not merged without authorization.
+
+## 7. Remaining acceptance (not done in this iteration)
+
+Enterprise 12-invoice schedule (4 x $1,500 then 8 x $2,000, total $22,000, 2 users), Customer Portal payment-method update, Prospecting controlled retry, SerpApi bounded accounting check, metrics exporter, deterministic webhook processor tests, and the Messenger scenario (recipients pending, nothing sent). Each will be reported as deterministic test or genuine Stripe E2E.
+
+## 8. Production findings for 9.1.C (nothing modified in production)
+
+| Finding | Proposed correction | Cost |
+|---|---|---|
+| Placeholder AI endpoint in leadsphere-api-prod | Set real Azure OpenAI endpoint and key (App Settings) | Usage only |
+| Missing `leadsphere-signal-jobs-prod` queue | Create the storage queue in the production account | negligible |
+| Prod Prospecting telemetry goes to the dev monitoring component | Point `APPLICATIONINSIGHTS_CONNECTION_STRING` to the prod component | none |
+| Production admin configuration, JWT secret, admin CORS | Set `AdminConsole__Jwt__SecretKey`, `Billing__AdminAuth__SigningKey` (distinct strong values), CORS origin of the prod admin site, owner seeded with the CLI | none |
+| Stripe USD-only and Adaptive Pricing | Verify in the live dashboard that Adaptive Pricing is off and prices are USD only | none |
+| Shared API keys (above) | Rotate in prod | none |
+
+Costs of the shared B1 plan are unchanged; no new infrastructure is proposed here.
