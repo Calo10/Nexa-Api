@@ -61,3 +61,17 @@ Prepared in Phase 7 for Phases 9.1 to 9.3.
   * billing pages load;
   * no duplicate invoice in Stripe for the incident window.
 * Record the incident, the configuration values changed (names only) and the timeline in the manifest change log.
+
+## 5. Phase 9.1.B development configuration changes and how to undo them
+
+All changes were made in **development** only. None is a feature rollback; they are configuration. To undo a change, remove or restore the named setting and restart the app.
+
+| App | Setting (name only) | Purpose | Undo |
+|---|---|---|---|
+| `nexa-api-dev` | Stripe webhook secret, admin signing key, service clients, redirect URLs, `APPLICATIONINSIGHTS_CONNECTION_STRING`, `ApplicationInsightsAgent_EXTENSION_VERSION` | dev billing and telemetry | delete the setting; the old webhook endpoint is disabled, not deleted, in Stripe and can be re-enabled |
+| `leadsphere-api-dev` | `AI__AzureOpenAI__Endpoint`, `AI__AzureOpenAI__Deployment`, `BillingMetering__Deployments__whatsapp-bot`, `APPLICATIONINSIGHTS_CONNECTION_STRING`, `ApplicationInsightsAgent_EXTENSION_VERSION`, `NexaBilling__*` | validate-config fix, telemetry, billing client | previous deployment value was `gpt-4o-mini` and the endpoint a placeholder (not a working configuration) |
+| `nexthire-api-dev` | `APPLICATIONINSIGHTS_CONNECTION_STRING`, `ApplicationInsightsAgent_EXTENSION_VERSION` | telemetry | delete the settings |
+| `nexa-documents-function-dev` | `NexaBilling__*`, `DocumentBilling__Mode=Disabled`, `APPLICATIONINSIGHTS_CONNECTION_STRING` | billing client, telemetry | the previous telemetry connection string pointed to a component that is not in the subscription; it was saved locally (not in the repository) |
+| `leadsphere-prospecting-function-dev` | `NexaBilling__*`, `BillingEnforcement__Mode=Disabled` | billing client | delete the settings |
+
+Temporary rollout-mode changes (`BillingEnforcement__Mode` on the product APIs and `Enforced` on the functions during tests) are always restored to unset or `Disabled`; verify with `az webapp config appsettings list` after every acceptance run. The temporary publication window used for browser purchases (`b91_publish.py publish|restore`) records the exact prior flags and restores them.

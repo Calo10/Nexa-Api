@@ -49,7 +49,7 @@ Each finding gets a line in the ObserveOnly log, with date, signal, organization
   * research versus chat token share;
   * pretest count per organization: the residual risk found in Phase 7.
 * Would-be denials by feature: are the limits right?
-* Organizations without a commercial mapping (`existing-customer-migration-plan.md`): count and owner decisions.
+* Organizations without a subscription, trial or agreement: internal or test only (no active customers; migration is not required).
 
 ## 4. Exit criteria to move to Enforced (Phase 9.3)
 
@@ -60,7 +60,7 @@ All of these must hold over the last 7 consecutive days:
 - [ ] 0 reservations stuck beyond TTL after maintenance; 0 product `unresolved` records older than 24 h.
 - [ ] 0 duplicate charges or grants.
 - [ ] Every would-be denial reviewed and classified as legitimate. No denial for an organization that has a valid subscription or agreement.
-- [ ] Every real organization mapped to a subscription, trial, agreement or an explicit exemption (`existing-customer-migration-plan.md`).
+- [ ] No organization that uses a product is left without a subscription, trial, agreement or explicit internal exemption (internal/test organizations only; no customer migration).
 - [ ] At least one renewal cycle observed: allowance reset, renewal invoice paid, expired credits not consumable.
 - [ ] Measured margins at or above the thresholds (monthly 75 %, annual 70 %, add-ons 60 %) for every plan with customers, or an owner decision recorded.
 - [ ] A metrics exporter is configured, or the owner accepts SQL-based monitoring.

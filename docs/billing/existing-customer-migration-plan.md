@@ -1,3 +1,11 @@
+# Existing-customer migration plan (SUPERSEDED, not a gate)
+
+**2026-12-08 owner clarification:** neither NextHire nor LeadSphere has active customers. No customer migration, legacy subscription migration, grandfathered pricing or entitlements, backward compatibility with legacy commercial plans or customer transition period is required, and no migration mechanism is to be designed. Development organizations without Nexa subscriptions are internal or test organizations and may be given test subscriptions; internal data is preserved unless its deletion is explicitly authorized.
+
+This document is kept for history only. It is **removed from the mandatory production readiness gates** (former T9 and C7). If a real customer ever appears before enforcement, the owner re-opens this topic.
+
+---
+
 # Existing-customer migration plan (Phase 7; strategy only, NOT executed)
 
 **Nothing was migrated.** No real organization received a plan, trial, credit or invoice, no real agreement (EX2 included) was touched, and no customer e-mail was sent.

@@ -256,8 +256,7 @@ Also `BillingEnforcement__Mode` (`Disabled` / `ObserveOnly` / `Enforced`), `Bill
    * Nexa-Api and Nexthire-Api now contain billing code and documentation (no secrets: they come from configuration).
    * **Decision needed:** whether they should be private before the integration. Visibility was not changed.
 3. **NextHire organizations without a NextHire subscription in Nexa** (or with only a legacy onboarding / Core HR plan) would be blocked in `Enforced` mode.
-   * **Decision needed:** a commercial mapping per organization (`legacy-migration.md`) before `Enforced` in QA or production.
-   * Use the NextHire reconciliation dry run to list them.
+   * **Superseded (2026-12-08):** there are no active customers, so no commercial mapping or migration is required. Such organizations are internal or test organizations and receive test subscriptions when needed.
 4. **Read-only policy:** Nexa defines access levels, but no explicit product read-only policy.
    * NextHire implements a conservative, configurable one: restricted access blocks paid creation and keeps reads, edits and exports.
    * Confirm it commercially.
@@ -347,6 +346,17 @@ Before integrating, check that all repositories agree on API contracts (`docs/bi
 * **Stripe:** subscriptions created by the new code keep billing during an application rollback. To stop charging, cancel or pause the subscriptions in Stripe explicitly.
 
 ## 9. Change log
+
+### 9.1.B deployed state and changes (2026-12-09)
+
+| Item | State |
+|---|---|
+| Deployed commits (development) | Nexa-Api `713f3b1` (includes PRs 5, 7 and 8), Nexthire-Api `9fda71b`, Nexthire-Web `4736d68`, Leadsphere-Api `958bb61`, Leadsphere-Web `7605c42`, Leadsphere-Prospecting `84aa733`, Messenger `44a358d`, Document Function `57e6539` (manual zip deploy) |
+| New dev configuration | billing clients on the Document and Prospecting functions (mode Disabled), `AI__AzureOpenAI__*` and `BillingMetering__Deployments__whatsapp-bot` on `leadsphere-api-dev`, Application Insights wiring of `nexa-api-dev`, `nexthire-api-dev`, `leadsphere-api-dev`, `nexa-documents-function-dev` |
+| Production findings (not changed) | placeholder `AI__AzureOpenAI__Endpoint` and missing deployment in `leadsphere-api-prod`; `leadsphere-signal-jobs-prod` queue missing; prod Prospecting telemetry goes to the dev component; credential rotation required (`credential-rotation-plan.md`) |
+| Open corrective PRs (not created) | Nexthire-Web raw i18n key on Workflow Automation; Nexthire-Api duplicate template name returns 500 |
+| Customers | none active; no migration or legacy compatibility work |
+
 
 | Date | Phase | Repositories | Commits | Notes |
 |---|---|---|---|---|

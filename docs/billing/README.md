@@ -135,3 +135,4 @@ cannot be taken back; the shortfall is logged). Disputes freeze the grant; a los
 entitlements (optionally based on a public plan) and a private price version, then either:
 * `billingMode=manual` — active immediately, invoiced outside Stripe, optional contract window; or
 * `billingMode=stripe` — a Stripe subscription with `collection_method=send_invoice` that becomes active through webhooks.
+- [Phase 9.1.B administrative security corrections](phase-9.1b-security-corrections.md): policy, F1 to F6, key rotation, corrective PR review.
