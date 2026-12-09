@@ -1,3 +1,4 @@
+using NexaApi.Admin;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
@@ -16,6 +17,8 @@ builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
 {
+    // The admin console DTOs reuse names of the product DTOs (LoginRequest...): qualify them to keep schema ids unique.
+    options.CustomSchemaIds(t => t.Namespace?.StartsWith("NexaApi.Admin") == true ? "Admin" + t.Name : t.Name);
     options.SwaggerDoc("v1", new OpenApiInfo
     {
         Title = "NexaApi",
@@ -197,6 +200,9 @@ builder.Services.AddAuthentication(options =>
 
 builder.Services.AddAuthorization();
 
+// Platform-administration console (Nexa-Web): /api/... endpoints, separate session JWT scheme and policy.
+builder.Services.AddAdminConsole(builder.Configuration);
+
 // Configure CORS - Frontend communicates through port 5000
 builder.Services.AddCors(options =>
 {
@@ -212,6 +218,20 @@ builder.Services.AddCors(options =>
 });
 
 var app = builder.Build();
+
+// CLI: dotnet run -- seed-admin <email> "<Full Name>" [superadmin|admin|viewer]  (password from NEXA_ADMIN_PASSWORD or a prompt; only its BCrypt hash is stored)
+if (args.Length > 0 && args[0] == "seed-admin")
+{
+    Environment.ExitCode = await NexaApi.Admin.Services.AdminSeeder.RunAsync(app.Services, args[1..]);
+    return;
+}
+
+// CLI: dotnet run -- grant-billing <email> <bundle|permission> "<reason>" | revoke-billing <email> <bundle|permission> | list-billing <email>
+if (args.Length > 0 && args[0] is "grant-billing" or "revoke-billing" or "list-billing")
+{
+    Environment.ExitCode = await NexaApi.Admin.Services.BillingGrantCli.RunAsync(app.Services, args[0], args[1..]);
+    return;
+}
 
 app.UseNexaBillingCorrelation();
 
