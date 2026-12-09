@@ -1,3 +1,72 @@
+# Production readiness checklist
+
+# Phase 9.1.C: consolidated production checklist (prepared 2026-12-09, NOTHING executed)
+
+Scope frozen by the owner: no active customers, so there is no migration, grandfathering or customer transition work. Nothing below runs until the owner gives the single final authorization. Production is untouched.
+
+**Verdict: development is accepted; production is NOT configured.** `nexa-api-prod` has no billing configuration at all (no Stripe keys, no admin signing keys, no allowed origins, no rollout settings); `nexthire-api-prod` and `leadsphere-api-prod` have no `NexaBilling__*` or `BillingEnforcement__Mode` settings. That is why enforcement is off in production today.
+
+## A. Deployment sequence (each step has a stop condition)
+
+| # | Step | Detail | Stop if |
+|---|---|---|---|
+| 0 | Owner authorization | One approval covering A1 to A10 below | not given |
+| 1 | Backups | All three prod databases have point-in-time restore of **7 days** (Basic tier), no long-term retention. Before any change take a named copy of each of the three prod databases (`az sql db copy`, Basic tier, about $0.17 a day each; delete after the 7-day observation) | copy not Online |
+| 2 | Rotate prod service keys | `Provisioning__ApiKey` in `nexa-api-prod`, `nexthire-api-prod`, `leadsphere-api-prod` (same new value, distinct from dev); `Nexa__ApiKey` in the two product APIs (nothing validates it today; give it its own value) | any app still holds the old value (the old value is public in git history) |
+| 3 | Production configuration of `nexa-api-prod` | See section B | a required name is missing |
+| 4 | SQL migrations | Run `scripts/billing/001` to `013` in order on `NexaCoreDB-prod` from a reviewed script (013 deletes the four obsolete NextHire test plans only if no subscription references them, else it stops). Product databases (`NexthireDB-prod`, `LeadsphereDB-prod`) create their additive tables at startup (accepted, T1) | a script errors; restore from the step-1 copy |
+| 5 | Deploy `develop` to production | Existing Azure DevOps pipelines: `nexa-api-prod` first, then `nexthire-api-prod`, `leadsphere-api-prod`, the three function apps, then the webs. Rollout stays **Disabled** | health or `401` probes fail |
+| 6 | Stripe Live | Section C | any item fails |
+| 7 | Internal production smoke test | Section D (bounded, internal organizations only, instead of a 14-day ObserveOnly wait) | any scenario fails |
+| 8 | Commercial activation | Separate owner authorization: enable Enforced and publish plans | not given |
+
+## B. Production configuration (names only; values come from the owner or Key Vault later)
+
+| App | Setting | Action |
+|---|---|---|
+| nexa-api-prod | `Billing__Stripe__SecretKey`, `Billing__Stripe__WebhookSecret`, `Billing__Stripe__AllowLiveMode=true`, `Billing__Stripe__PortalConfigurationId` | live values only here; never in dev |
+| nexa-api-prod | `Billing__AdminAuth__SigningKey`, `AdminConsole__Jwt__SecretKey` | two distinct strong random values (the dev values must not be reused) |
+| nexa-api-prod | Production CORS: the admin site origin (and the product web origins) in the allowed-origins settings | no wildcard |
+| nexa-api-prod | `Billing__AdminAuth__PermissionCacheSeconds=0` (the default; do not raise it) | F1: a disabled administrator loses access on the next request. F6 needs nothing unless a proxy or Front Door is later put in front of the app (then configure `ForwardedHeaders` with known proxies) |
+| nexa-api-prod | `APPLICATIONINSIGHTS_CONNECTION_STRING` of the production component | enables the `billing.*` meters (exporter merged, only active with this setting) |
+| nexa-api-prod | `Billing__Maintenance__*` | worker already enabled by default (expires trials, reconciles) |
+| nexthire-api-prod, leadsphere-api-prod | `NexaBilling__BaseUrl`, `NexaBilling__ServiceKey` (own value per product), `BillingEnforcement__Mode=Disabled` | Disabled until step 8 |
+| leadsphere-api-prod | `AI__AzureOpenAI__Endpoint` | **currently a placeholder**: set the real Azure OpenAI endpoint, key and deployment names and the metering model map. Cost: usage only |
+| leadsphere-prospecting-function-prod | `SignalJobsQueueName=leadsphere-signal-jobs-prod` and the queue itself | **queue does not exist**: create it in the production Service Bus namespace. Cost: negligible |
+| leadsphere-prospecting-function-prod | `APPLICATIONINSIGHTS_CONNECTION_STRING` | **points to the development component**: set it to `leadsphere-prospecting-function-prod` |
+| nexthire-api-prod and the other apps | production Application Insights connection | existing component, no new resource |
+| Nexa-Web (admin) | **no production site exists** | create a Web App on the existing `NexaServicePlan` (no extra cost), build with the production API URL, owner seeded with the CLI (`seed-admin`), admin CORS as above |
+
+## C. Stripe Live (USD only)
+
+- [ ] Live keys only in production settings (above). Webhook endpoint `https://<nexa-api-prod host>/v1/integrations/stripe/webhook` (not the old `/v1/billing/webhooks/stripe`), API version `2025-12-15.clover`, the event list of `stripe-setup-checklist.md` §1; verify one signed delivery in the console.
+- [ ] **Adaptive Pricing disabled** in the live Dashboard and no non-USD presentment currency enabled; sessions are created USD-only and foreign-currency events are ignored (already enforced in code and verified in development).
+- [ ] Live Customer Portal configuration: payment methods, billing details, invoice history on; cancellation, pause and subscription update **off** (same as the tested test-mode configuration); set `PortalConfigurationId`.
+- [ ] Catalog sync `dryRun=true`, review, then `dryRun=false`. Prices are versioned; the approved prices do not change.
+- [ ] Tax, statement descriptor, receipts, dunning, Radar and dispute contact decided by the owner; payouts verified by finance.
+
+## D. Bounded internal production smoke test (replaces the 14-day ObserveOnly period)
+
+Internal organizations only, rollout `Enforced` on those organizations' path for the duration of the test, everything removed afterwards:
+
+1. Health and 401 probes on all prod apps; admin sign-in per role; Admin and Viewer denied on the platform writes.
+2. NextHire free trial: register an internal organization, first verified sign-in starts the 14-day trial (no card); a fourth job is refused; the trial is moved to its end and access stops.
+3. LeadSphere trial and one search and one AI call: usage and tokens recorded once, no open reservation.
+4. One real paid checkout with the smallest plan (or a $1 private agreement price) in Stripe Live, USD, webhook processed, invoice reconciled; refund it and confirm the grant is revoked; one dispute simulation is not possible in Live, rely on the test-mode evidence.
+5. Customer Portal opens for the internal organization only.
+6. Telemetry arrives in the production Application Insights component (`billing.*` metrics) and the production queue drains.
+7. Messenger: one e-mail and one WhatsApp message to **owner-authorized recipients**.
+
+## E. Rollback
+
+`production-rollback-runbook.md` applies unchanged: set `BillingEnforcement__Mode=Disabled` in both product APIs (immediate, no deployment), disable the Stripe live webhook endpoint if needed, redeploy the previous artifact, and restore a database from the step-1 copy or point-in-time restore (7 days) only for a schema failure. Scripts 001 to 013 are additive except 013's deletion of unreferenced obsolete plans (restorable from the copy).
+
+## F. Status of earlier gates after Phase 9.1.B
+
+T5 (metrics exporter) closed in development (Application Insights receives `billing.*` metrics), T18 rotated, T26 to T29 (F4, F1, F2, F3, F5, F6) fixed and accepted on Azure dev, the corrective PRs (Nexa-Api #12, Document-Function #14, Leadsphere-Api #18, Nexthire-Api #55) merged into `develop`; T22 minor items (Nexthire-Web raw i18n key, duplicate-template 500) were not re-verified in this phase. Still open for production: T19 and T20 (AI endpoint, signal queue), T23 production key rotation, T24 telemetry wiring, T4 and T17 (Stripe Live).
+
+---
+
 # Production readiness checklist (Phase 7)
 
 **Verdict (2026-12-06): NOT ready for production.**

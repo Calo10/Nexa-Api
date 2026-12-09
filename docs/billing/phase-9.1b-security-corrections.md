@@ -155,3 +155,7 @@ Role defaults after #11: superadmin 24, admin 11 (9 reads + organizations.manage
 ## Status update 2026-12-09
 
 Merged with owner authorization: Nexa-Api #12 (`310a8c6`), Leadsphere-Api #18 (`4794eea`), Nexthire-Api #55 (`82a5565`), Document-Function #14 (`2996d10`). Leadsphere-Api and Nexthire-Api were deployed to dev by the pipeline about 3 minutes later and answer 401 on protected routes (no startup failure); a provisioning call with the rotated dev key succeeded (201) and its synthetic data was removed. Production keys are **still exposed and unrotated**: the merges remove the values from the code only. Rotation needs separate owner authorization.
+
+## Closing update (2026-12-09)
+
+Phase 9.1.B is closed for development (see section 29 of the acceptance report). Open for production only: rotation of the exposed keys in `nexa-api-prod`, `nexthire-api-prod`, `leadsphere-api-prod` (their old values are public in git history), the production configuration listed in `production-readiness-checklist.md`, and the Enterprise "ordinary agreement" bounds (post-launch backlog: `agreements.manage_ordinary` stays reserved and granted to nobody; Admin keeps view, create organization, edit ordinary data, view subscriptions, assign approved public plans, view usage and invoices).

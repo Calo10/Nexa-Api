@@ -1,6 +1,6 @@
 # Phase 9.1.B: development deployment and acceptance (continuation report)
 
-**Date:** 2026-12-08. **Status: INCOMPLETE** (sections 9 to 16 record the first continuation and sections 17 to 26 the final development acceptance of 2026-12-09; sections 1 to 8 are the earlier interim state and are partly superseded). Phase 9.1.B is not finished. This report records what was verified against the real Azure development deployment, what was not executed and the findings. Nothing was deployed to production, nothing was published, Stripe live was not used, no real customer was charged, and `main` and `master` were not touched.
+**Date:** 2026-12-08. **Status: CLOSED for development on 2026-12-09 (scope frozen by the owner)**, with the deferred launch requirements listed in section 29. Sections 1 to 28 are the history of the phase and are partly superseded by section 29.
 
 ## 1. Merged pull requests (9.1.A verification)
 
@@ -350,3 +350,26 @@ With the Enterprise agreement: MRR $2,000, ARR $24,000, plan MRR $2,000, add-on 
 Synthetic administrators (7 created over the runs), organizations, subscriptions, agreement and its private Stripe products, prices and coupons, and the Stripe test customer were removed. 16 audit rows of the Enterprise run were exported before deletion and kept with the private evidence. Final dev state: 1 platform administrator (the owner's), 0 synthetic organizations or users, 0 subscriptions and agreements, NextHire 3 public plans and 4 public add-ons (unchanged), LeadSphere 0 public, rollout modes unset (default Disabled), webhook events 123 ignored, 5 processed, 0 failed. Production was not modified.
 
 Production architecture and activation sequence: `production-admin-console-readiness.md`.
+
+## 29. Final consolidated development acceptance and closure (2026-12-09)
+
+Scope frozen by the owner: only critical security, billing integrity and availability work; previous evidence is reused.
+
+**Merged into `develop` in this closing round** (all development only, no production deployment): Nexa-Api #12 (`310a8c6`, webhook ordering and metrics contract tests), #13 (`777a407`, script 013 NextHire trial and legacy cleanup, Azure Monitor export), Leadsphere-Api #18 (`4794eea`), Nexthire-Api #55 (`82a5565`) and #56 (`a404cae`, NextHire trial starter), Nexa-Document-Function #14 (`2996d10`, configuration hygiene; the dev function app was not redeployed because it has no auto-deploy trigger, and the change is behavior-neutral since the real values come from App Settings). Nexa-Api, Nexthire-Api and Leadsphere-Api were deployed to dev by the pipelines and respond. No open corrective PR remains in the nine repositories except this documentation PR.
+
+| Area | Result | Evidence |
+|---|---|---|
+| Administrative authorization (F4), immediate revocation (F1), override 400 (F2), audit (F5) | **26/26** on the deployed dev API after all merges (the full 51/70-control runs and the 72/72 browser runs of sections 9 and 10 were not repeated: the Nexa-Api changes since then are a SQL script, a startup telemetry hook and tests) | `b91_f4_accept.py` against `nexa-api-dev`; synthetic administrators removed |
+| NextHire free trial activation and expiration | **13/13** on Azure dev: onboarding records a request, the first verified sign-in starts exactly one 14-day card-less trial (`nexthire_trial`, trialing, manual, no Stripe object, no contract window), a second sign-in does not start another, allowances 1 recruiter / 3 jobs / 100 candidates / 500,000 AI tokens / 100 e-mails / 25 WhatsApp, automation excluded, 3 jobs allowed and the 4th refused (402), after the end creating data is refused and reads work, the maintenance worker marks subscription and trial expired. Synthetic data removed, rollout restored to Disabled | `b91_trial.py` |
+| NextHire catalog cleanup | Obsolete `free`, `starter`, `growth`, `pro` test plans deleted in dev (they had no subscriptions); `nexthire_starter` / `professional` / `business` and their monthly and annual prices untouched | script 013, verified by query |
+| Metrics exporter | Application Insights receives request telemetry and the custom metrics `billing.subscriptions.activated` (the trial activation) and `billing.entitlements.denied` from `nexa-api-dev` | App Insights query |
+| Stripe USD-only Checkout, Enterprise agreements (12 invoices, $22,000), payment confirmation, Customer Portal, refunds and disputes, usage accounting, entitlement enforcement, cross-product isolation, core workflows, Functions | **Reused**, not repeated (sections 10 to 28 and `phase-9.1b-security-corrections.md` §7) | earlier runs |
+
+**Maximum estimated provider cost of one NextHire trial** (upper bounds, not measured): AI 500,000 tokens at the highest configured output rate ($2.00 per million, gpt-5-mini) = **$1.00**, further capped by the internal AI budget of $1.25; 100 e-mails at about $0.001 = **$0.10**; 25 outbound WhatsApp messages at an assumed upper bound of $0.075 each (marketing template plus the carrier fee; rates vary by country and must be confirmed against the provider's current price list) = **$1.88**; no payment fees (no card). Total about **$3.0 per trial**. Allowances that cannot be enforced exactly: AI tokens are enforced only on calls that go through the metered client (the older call sites listed in `nexthire-feature-availability.md` §AI record no usage), so the real AI exposure is bounded by the budget cap rather than by the token count alone.
+
+**Findings recorded, no action required for closure:** (1) every LeadSphere signal evaluation can run up to 8 SerpApi queries (`SignalEvaluation__MaxSearchQueries`) that are not counted or capped by Nexa, so a duplicated or retried queue message repeats provider spend (not charged to customers); the SerpApi key is also shared by dev and prod. (2) When a trial's subscription is expired by another path before the worker, the trial row is labelled `converted` instead of `expired` (cosmetic; the real trial path labels it correctly, verified).
+
+**Deferred launch requirements (not blockers for closing development):**
+1. **Messenger delivery** to owner-authorized recipients (e-mail and WhatsApp): scenario prepared, nothing sent.
+2. **Controlled Service Bus retry** on `leadsphere-signal-jobs-dev` (duplicate and forced-failure messages): needs permission to send to the shared `nexa-messenger` namespace; the creation of a dev-queue send-only rule was refused by the environment's policy and was not worked around. Covered meanwhile by the idempotency evidence of section 18. Run it in the production smoke test (the production queue must exist first) or grant a Data Sender role on the dev queue.
+3. Production rotation of `Provisioning__ApiKey` and `Nexa__ApiKey`, and the rest of `production-readiness-checklist.md` (Phase 9.1.C): one consolidated owner authorization.
