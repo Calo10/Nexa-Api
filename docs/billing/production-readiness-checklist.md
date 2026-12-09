@@ -6,6 +6,12 @@ Scope frozen by the owner: no active customers, so there is no migration, grandf
 
 **Verdict: development is accepted; production is NOT configured.** `nexa-api-prod` has no billing configuration at all (no Stripe keys, no admin signing keys, no allowed origins, no rollout settings); `nexthire-api-prod` and `leadsphere-api-prod` have no `NexaBilling__*` or `BillingEnforcement__Mode` settings. That is why enforcement is off in production today.
 
+## Execution record (2026-12-09, owner authorization: rotation and deployment with rollout Disabled)
+
+Done: (1) production keys rotated (`Provisioning__ApiKey` in the three production APIs, `Nexa__ApiKey` in the two product APIs; the old values now answer 401); (2) restore point recorded 19:29 UTC (point-in-time restore, 7 days; no database copy was made, so no new resource); (3) `NexaCoreDB-prod`: Nexa-Web scripts 001 to 003 (script 002 applied **without** the legacy Starter backfill: the 53 existing organizations got no subscription and neither product gates access on the license key), then billing scripts 001 to 013; the production catalog equals development, 0 public LeadSphere plans; (4) `nexa-api-prod` configured (admin signing and JWT keys, redirect origins, per-product service clients stored as hashes, maintenance worker off) and `nexthire-api-prod` / `leadsphere-api-prod` given `NexaBilling__*` and `BillingEnforcement__Mode=Disabled`; (5) `develop` promoted to the default branch and deployed: Nexa-Api `e3b4be0`, Nexthire-Api `3978e63`, Leadsphere-Api `ddb8f2b`, Nexthire-Web `2a1cfa8`, Leadsphere-Web `aea090d`, Messenger `1ce8a46`, Document `b640bb8`, Prospecting `775c3a6`; startup created `nh_billing_usage`, `nh_trial_requests`, `ls_billing_usage`, `ls_trial_requests`, `ls_licensed_users`; every app answers.
+
+**Not done (not authorized or needs a new resource):** Stripe Live and the webhook, the production admin site (Nexa-Web) and its CORS origin, the `leadsphere-signal-jobs-prod` queue, the real AI endpoint in `leadsphere-api-prod`, the Application Insights wiring (no production component exists for Nexa-Api), the internal smoke test (section D) and everything in step 8. Production rollout is Disabled everywhere and nothing is published. Legacy plans `free`, `starter`, `growth`, `pro` were deleted by script 013 (no subscription referenced them).
+
 ## A. Deployment sequence (each step has a stop condition)
 
 | # | Step | Detail | Stop if |
