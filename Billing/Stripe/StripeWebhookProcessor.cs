@@ -77,6 +77,16 @@ public class StripeWebhookProcessor
                 BillingMetrics.Webhook(stripeEvent.Type, "ignored_live");
                 return new WebhookOutcome("ignored", "live mode disabled", null);
             }
+            // USD-only: an event denominated in another currency is stored for investigation but never processed (no entitlement, credit, invoice or
+            // subscription change, no reinterpretation of minor units). Returning 2xx avoids an endless Stripe retry of a permanent incompatibility.
+            var foreign = ForeignCurrency(stripeEvent);
+            if (foreign is not null)
+            {
+                _logger.LogError("Stripe event {EventId} ({Type}) is denominated in {Currency}, not USD: stored as ignored for review", stripeEvent.Id, stripeEvent.Type, foreign);
+                await _store.CompleteAsync(row.Id, "ignored", null, $"unsupported_currency:{foreign}", ct);
+                BillingMetrics.Webhook(stripeEvent.Type, "unsupported_currency");
+                return new WebhookOutcome("ignored", $"unsupported_currency:{foreign}", null);
+            }
             var outcome = await DispatchAsync(stripeEvent, ct);
             await _store.CompleteAsync(row.Id, outcome.Status, outcome.OrgId, outcome.Note, ct);
             BillingMetrics.Webhook(stripeEvent.Type, outcome.Status);
@@ -91,6 +101,36 @@ public class StripeWebhookProcessor
             activity?.SetStatus(System.Diagnostics.ActivityStatusCode.Error, ex.GetType().Name);
             throw;
         }
+    }
+
+    /// <summary>Applies the current Stripe refund/dispute state of a payment to its credit grants. Open disputes freeze, lost disputes revoke,
+    /// won disputes restore, refunds revoke the unused refunded share. Consumed credits are never erased (recorded as unrecoverable).</summary>
+    internal async Task<int> ReconcilePaymentAsync(string paymentIntentId, CancellationToken ct)
+    {
+        var state = await _stripe.GetPaymentLifecycleAsync(paymentIntentId, ct);
+        if (state is null) return 0;
+        var changed = 0;
+        if (state.AmountRefundedMinor > 0)
+            changed += await _credits.RevokeForRefundAsync(paymentIntentId, state.AmountRefundedMinor, state.AmountMinor, $"{state.ChargeId}:{state.AmountRefundedMinor}", ct);
+        foreach (var d in state.Disputes)
+            changed += await _credits.HandleDisputeAsync(paymentIntentId, d.Status, d.Id, ct);
+        if (changed > 0) _logger.LogWarning("Payment {PaymentIntent}: reconciled {Changed} credit grant change(s) from refunds/disputes that arrived before the grant", paymentIntentId, changed);
+        return changed;
+    }
+
+    /// <summary>The currency of the money-bearing object of the event when it is not USD; null for USD or for events without a currency.</summary>
+    internal static string? ForeignCurrency(Event e)
+    {
+        var currency = e.Data?.Object switch
+        {
+            global::Stripe.Checkout.Session s => s.Currency,
+            Invoice i => i.Currency,
+            Charge c => c.Currency,
+            Dispute d => d.Currency,
+            Subscription sub => sub.Currency,
+            _ => null,
+        };
+        return string.IsNullOrWhiteSpace(currency) || NexaApi.Billing.Domain.BillingCurrency.IsUsd(currency) ? null : currency.ToUpperInvariant();
     }
 
     private async Task<WebhookOutcome> DispatchAsync(Event e, CancellationToken ct)
@@ -208,6 +248,9 @@ public class StripeWebhookProcessor
         var addon = price is null ? null : await _catalog.GetAddonAsync(price.AddonId, ct);
         if (addon is null) return new WebhookOutcome("ignored", "unknown add-on", checkout.OrgId);
         await _credits.GrantPurchaseAsync(checkout.OrgId, addon, checkout.Quantity, s.Id, s.PaymentIntentId, $"checkout:{s.Id}", ct);
+        // Refund/dispute events can arrive before this grant exists (Stripe does not guarantee order) and were then a no-op: apply the
+        // authoritative Stripe state now. Idempotent per refund/dispute id, so it is safe on duplicate or concurrent deliveries.
+        if (s.PaymentIntentId is not null) await ReconcilePaymentAsync(s.PaymentIntentId, ct);
         await _orgs.SetCheckoutStatusAsync(checkout.Id, "completed", ct);
         BillingMetrics.CheckoutCompleted(addon.ProductKey, "addon");
         _logger.LogInformation("Checkout {CheckoutId} completed: add-on {Addon} x{Quantity} for org {OrgId}", checkout.Id, addon.Code, checkout.Quantity, checkout.OrgId);

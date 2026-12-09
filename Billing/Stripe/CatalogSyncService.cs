@@ -46,6 +46,11 @@ public class CatalogSyncService
             var stripeProductId = plan.StripeProductId;
             foreach (var price in planPrices)
             {
+                if (!NexaApi.Billing.Domain.BillingCurrency.IsUsd(price.Currency))
+                {
+                    actions.Add(new("plan_price", price.LookupKey, "blocked_non_usd", null, $"currency {price.Currency}; billing is USD only"));
+                    continue;
+                }
                 if (!string.IsNullOrEmpty(price.StripePriceId))
                 {
                     actions.Add(new("plan_price", price.LookupKey, "already_linked", price.StripePriceId, null));
@@ -100,6 +105,11 @@ public class CatalogSyncService
             var stripeProductId = addon.StripeProductId;
             foreach (var price in addonPrices.Where(p => p.AddonId == addon.Id))
             {
+                if (!NexaApi.Billing.Domain.BillingCurrency.IsUsd(price.Currency))
+                {
+                    actions.Add(new("addon_price", price.LookupKey, "blocked_non_usd", null, $"currency {price.Currency}; billing is USD only"));
+                    continue;
+                }
                 var interval = price.BillingInterval == "one_time" ? null : price.BillingInterval;
                 if (!string.IsNullOrEmpty(price.StripePriceId)) { actions.Add(new("addon_price", price.LookupKey, "already_linked", price.StripePriceId, null)); continue; }
                 var existing = await _stripe.FindPriceByLookupKeyAsync(price.LookupKey, ct);

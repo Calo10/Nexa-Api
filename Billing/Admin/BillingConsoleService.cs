@@ -480,7 +480,7 @@ public class BillingConsoleService
         if (addon.Kind == "one_time_credit" && interval != BillingInterval.OneTime) throw BillingException.BadRequest("One-time add-ons use interval one_time.");
         if (addon.Kind == "recurring" && interval is not (BillingInterval.Month or BillingInterval.Year)) throw BillingException.BadRequest("Recurring add-ons use month or year.");
         if (amountMinor < 0) throw BillingException.BadRequest("The amount cannot be negative.");
-        currency = currency.ToUpperInvariant();
+        currency = NexaApi.Billing.Domain.BillingCurrency.Require(currency);
         using var c = _db.CreateConnection();
         await c.OpenAsync(ct);
         using var tx = c.BeginTransaction(System.Data.IsolationLevel.Serializable);
