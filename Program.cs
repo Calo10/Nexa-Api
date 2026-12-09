@@ -1,12 +1,27 @@
+using Azure.Monitor.OpenTelemetry.AspNetCore;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Trace;
+using NexaApi.Admin;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using NexaApi.Data;
+using NexaApi.Billing;
 using NexaApi.Services;
 using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Telemetry export (Phase 9.1.B): only when an Application Insights connection string is configured (APPLICATIONINSIGHTS_CONNECTION_STRING).
+// Exports the "Nexa.Billing" meter and activity source plus ASP.NET Core request telemetry. No secrets, tokens or customer data are tagged.
+if (!string.IsNullOrWhiteSpace(builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"]))
+{
+    builder.Services.AddOpenTelemetry()
+        .UseAzureMonitor()
+        .WithMetrics(m => m.AddMeter(NexaApi.Billing.Services.BillingMetrics.MeterName))
+        .WithTracing(t => t.AddSource(NexaApi.Billing.Services.BillingMetrics.MeterName));
+}
 
 // Add services to the container.
 builder.Services.AddControllers();
@@ -15,6 +30,8 @@ builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
 {
+    // The admin console DTOs reuse names of the product DTOs (LoginRequest...): qualify them to keep schema ids unique.
+    options.CustomSchemaIds(t => t.Namespace?.StartsWith("NexaApi.Admin") == true ? "Admin" + t.Name : t.Name);
     options.SwaggerDoc("v1", new OpenApiInfo
     {
         Title = "NexaApi",
@@ -65,6 +82,9 @@ builder.Services.AddScoped<IMembersService, MembersService>();
 builder.Services.AddScoped<IInvitesService, InvitesService>();
 builder.Services.AddScoped<IBillingService, BillingService>();
 builder.Services.AddScoped<IFeaturesService, FeaturesService>();
+
+// Centralized billing & subscriptions module (Billing/): catalog, entitlements, metering, Stripe.
+builder.Services.AddNexaBilling(builder.Configuration);
 
 // Configure JWT Authentication
 var jwtSettings = builder.Configuration.GetSection("JwtSettings");
@@ -148,6 +168,13 @@ builder.Services.AddAuthentication(options =>
         },
         OnMessageReceived = context =>
         {
+            // Organization JWTs are never valid on the billing administration API (platform-admin tokens are handled by their own scheme).
+            if (context.Request.Path.StartsWithSegments("/v1/admin/billing"))
+            {
+                context.NoResult();
+                return Task.CompletedTask;
+            }
+
             // Skip JWT processing for Stripe webhook endpoint (Stripe doesn't send Authorization headers)
             var path = context.HttpContext.Request.Path.Value ?? "";
             if (path.Contains("/webhooks/stripe", StringComparison.OrdinalIgnoreCase))
@@ -186,12 +213,17 @@ builder.Services.AddAuthentication(options =>
 
 builder.Services.AddAuthorization();
 
+// Platform-administration console (Nexa-Web): /api/... endpoints, separate session JWT scheme and policy.
+builder.Services.AddAdminConsole(builder.Configuration);
+
 // Configure CORS - Frontend communicates through port 5000
 builder.Services.AddCors(options =>
 {
     options.AddDefaultPolicy(policy =>
     {
-        policy.WithOrigins("http://localhost:5000")
+        // Extra origins (e.g. the Nexa admin console) come from configuration: Cors:AllowedOrigins.
+        var extraOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
+        policy.WithOrigins(new[] { "http://localhost:5000" }.Concat(extraOrigins).ToArray())
               .AllowAnyMethod()
               .AllowAnyHeader()
               .AllowCredentials();
@@ -199,6 +231,29 @@ builder.Services.AddCors(options =>
 });
 
 var app = builder.Build();
+
+// CLI: dotnet run -- seed-admin <email> "<Full Name>" [superadmin|admin|viewer]  (password from NEXA_ADMIN_PASSWORD or a prompt; only its BCrypt hash is stored)
+if (args.Length > 0 && args[0] == "seed-admin")
+{
+    Environment.ExitCode = await NexaApi.Admin.Services.AdminSeeder.RunAsync(app.Services, args[1..]);
+    return;
+}
+
+// CLI: dotnet run -- disable-admin <email> "<reason>" | enable-admin <email> "<reason>"  (audited; effective on the next request)
+if (args.Length > 0 && args[0] is "disable-admin" or "enable-admin")
+{
+    Environment.ExitCode = await NexaApi.Admin.Services.AdminLifecycleCli.RunAsync(app.Services, args[0], args[1..]);
+    return;
+}
+
+// CLI: dotnet run -- grant-billing <email> <bundle|permission> "<reason>" | revoke-billing <email> <bundle|permission> | list-billing <email>
+if (args.Length > 0 && args[0] is "grant-billing" or "revoke-billing" or "list-billing")
+{
+    Environment.ExitCode = await NexaApi.Admin.Services.BillingGrantCli.RunAsync(app.Services, args[0], args[1..]);
+    return;
+}
+
+app.UseNexaBillingCorrelation();
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
@@ -222,6 +277,7 @@ app.UseRouting();
 
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseNexaBillingRateLimits();
 
 app.MapControllers();
 

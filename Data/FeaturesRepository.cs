@@ -85,6 +85,25 @@ public class FeaturesRepository : IFeaturesRepository
         return results.ToList();
     }
 
+    public async Task<List<ProductSubscriptionRecord>> GetProductSubscriptionsForOrgAsync(Guid orgId, CancellationToken cancellationToken = default)
+    {
+        const string sql = @"
+            SELECT
+                product_key AS ProductKey,
+                plan_id AS PlanId,
+                status AS Status
+            FROM product_subscriptions
+            WHERE org_id = @OrgId";
+
+        using var connection = _connectionFactory.CreateConnection();
+        connection.Open();
+
+        var results = await connection.QueryAsync<ProductSubscriptionRecord>(
+            new CommandDefinition(sql, new { OrgId = orgId }, cancellationToken: cancellationToken));
+
+        return results.ToList();
+    }
+
     public async Task<List<OrgFeatureOverrideRecord>> GetOrgFeatureOverridesAsync(Guid orgId, CancellationToken cancellationToken = default)
     {
         const string sql = @"
