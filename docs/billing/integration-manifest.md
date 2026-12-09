@@ -347,6 +347,17 @@ Before integrating, check that all repositories agree on API contracts (`docs/bi
 
 ## 9. Change log
 
+### 9.1.B deployed state and changes (2026-12-09)
+
+| Item | State |
+|---|---|
+| Deployed commits (development) | Nexa-Api `713f3b1` (includes PRs 5, 7 and 8), Nexthire-Api `9fda71b`, Nexthire-Web `4736d68`, Leadsphere-Api `958bb61`, Leadsphere-Web `7605c42`, Leadsphere-Prospecting `84aa733`, Messenger `44a358d`, Document Function `57e6539` (manual zip deploy) |
+| New dev configuration | billing clients on the Document and Prospecting functions (mode Disabled), `AI__AzureOpenAI__*` and `BillingMetering__Deployments__whatsapp-bot` on `leadsphere-api-dev`, Application Insights wiring of `nexa-api-dev`, `nexthire-api-dev`, `leadsphere-api-dev`, `nexa-documents-function-dev` |
+| Production findings (not changed) | placeholder `AI__AzureOpenAI__Endpoint` and missing deployment in `leadsphere-api-prod`; `leadsphere-signal-jobs-prod` queue missing; prod Prospecting telemetry goes to the dev component; credential rotation required (`credential-rotation-plan.md`) |
+| Open corrective PRs (not created) | Nexthire-Web raw i18n key on Workflow Automation; Nexthire-Api duplicate template name returns 500 |
+| Customers | none active; no migration or legacy compatibility work |
+
+
 | Date | Phase | Repositories | Commits | Notes |
 |---|---|---|---|---|
 | 2026-12-05 | Consolidation | Nexa-Api, Nexa-Web | Nexa-Api f59a2d9 → this manifest commit; Nexa-Web 65496c9 | Created `feature/nexa-billing-integration` from `feature/custom-agreement-terms` in both repositories. No functional changes |

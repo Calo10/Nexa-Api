@@ -183,3 +183,26 @@ Details: `phase-7-integration-report.md` §12. Screenshots are kept locally in t
 All browser checks ran in English and Spanish, desktop and mobile, with real sessions against the real local APIs. Total 362 browser checks. Data cleanup verified afterwards (0 organizations, users, customers; 0 public LeadSphere plans and add-ons; synthetic `nh_users` row removed).
 
 **Not executed in Phase 8 (explicit):** delivery to a public webhook endpoint (class **WD**; no deployment authorized), Stripe live, any production database step, any publication.
+
+## 12. Phase 9.1.B deployed-Azure evidence (2026-12-09)
+
+Class **DA** = deployed Azure development apps, real Stripe test mode and real Azure OpenAI. Class **LD** = local deterministic (repository tests).
+
+| Area | Evidence | Class | Result |
+|---|---|---|---|
+| Cross-product isolation, independent lifecycles, duplicates, out-of-order | `p7_xprod.py` against `nexa-api-dev` with direct Stripe delivery | DA | 68 of 68 |
+| Enterprise (Checkout and invoiced agreements, schedules, $1,500 then $2,000, first year $22,000, 2 users, revenue and invoice product attribution, currency of every object) | `agreement_e2e_v62.py` | DA | 64 of 64 |
+| LeadSphere commercial (trial conversion, packs, AI Boost $29, extra user, refund, dispute freezes the grant) | `ls62_accept.py` | DA | 48 of 50; 2 not testable with real delivery, covered by LD |
+| Dispute and refund ordering (PR 8) | `PaymentLifecycleIntegrationTests` | LD (opt-in, against the dev database) | 5 of 5 |
+| USD only (PR 7) | `UsdOnlyCurrencyTests`; every Stripe object of the DA suites | LD and DA | pass; 0 non-USD objects; Adaptive Pricing disabled on every session |
+| Rollout modes on the product APIs | `b91_modes2.py` | DA | 26 of 28 plus 6 of 6 (report §13) |
+| ObserveOnly would-be denials recorded | Application Insights traces | DA | verified (LeadSphere and NextHire) |
+| Document Function | `b91_fn_doc.py` | DA | 10 of 10 |
+| Prospecting accounting (Enforced, bounded research) | `b91_fn_prosp2.py` | DA | pass |
+| Signal monitoring: queue, weekly window, timer, entitlement, tokens, idempotency | `b91_sig.py` | DA | 12 of 12 |
+| `validate-config` (tokens only, 0 searches) | `b91_vc.py` | DA | 8 of 8 |
+| Browser billing: LeadSphere 134/134, NextHire 92/92 | `b91_browser.mjs` | DA | pass |
+| Browser product workflows and UI purchases | `b91_wf_ls.mjs`, `b91_wf_nh.mjs` | DA | 113 of 120 first pass; LeadSphere repeat 17 of 17; defects in report §21 |
+| Customer Portal | `b91_portal.mjs` and the product UIs | DA | 15 of 15 per product |
+| Messenger provider path | `b91_messenger.py` (prepared) | not executed | blocked: authorized recipients |
+| Nexa-Web and NexaAdminApi administration browser acceptance | n/a | not executed | blocked: owner deployment |

@@ -84,3 +84,19 @@ Legend: ✅ done and verified in Phase 7 · 🟡 done, with a caveat · ❌ open
 * **Phase 9.1 (deployment + live Stripe):** T1–T5, T7, T16 and T17 closed; owner authorization.
 * **Phase 9.2 (ObserveOnly, 14 days or more):** 9.1 verified; maintenance job enabled; monitoring script scheduled.
 * **Phase 9.3 (Enforced + publication):** `observe-only-monitoring-plan.md` §4 exit criteria met; C1, C2 and C6 decided; publication explicitly authorized by the owner.
+
+## Phase 9.1.B status update (2026-12-09)
+
+* **Mandatory acceptance still pending (phase not complete):** Messenger provider path (needs authorized recipients), Nexa-Web administration browser acceptance (owner deploys), minor corrective PRs.
+* **New gates from this phase:**
+
+| # | Item | Status |
+|---|---|---|
+| T18 | Rotate the Document Function credentials (see `credential-rotation-plan.md` §6; assessment held privately). Affects shared and production settings | ❌ required, needs explicit authorization |
+| T19 | Production AI configuration: replace the placeholder `AI__AzureOpenAI__Endpoint` and the nonexistent deployment in `leadsphere-api-prod`; add the metering map | ❌ |
+| T20 | Production `leadsphere-signal-jobs-prod` queue (new Azure resource) and correct telemetry wiring of the prod Prospecting function | ❌ needs approval |
+| T21 | Application Insights connection on every backend (done in development with existing components) | 🟡 dev only |
+| T22 | Corrective PRs: Nexthire-Web raw i18n key; Nexthire-Api duplicate template 500 | ❌ minor |
+
+* **Removed from the gates:** existing-customer migration and inventory (T9, C7): no active customers.
+* Default rollout mode stays Disabled; nothing is published.

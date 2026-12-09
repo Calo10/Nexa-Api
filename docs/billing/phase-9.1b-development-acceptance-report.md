@@ -1,6 +1,6 @@
 # Phase 9.1.B: development deployment and acceptance (continuation report)
 
-**Date:** 2026-12-08. **Status: INCOMPLETE** (sections 9 to 16 record the continuation; sections 1 to 8 are the earlier interim state and are partly superseded). Phase 9.1.B is not finished. This report records what was verified against the real Azure development deployment, what was not executed and the findings. Nothing was deployed to production, nothing was published, Stripe live was not used, no real customer was charged, and `main` and `master` were not touched.
+**Date:** 2026-12-08. **Status: INCOMPLETE** (sections 9 to 16 record the first continuation and sections 17 to 26 the final development acceptance of 2026-12-09; sections 1 to 8 are the earlier interim state and are partly superseded). Phase 9.1.B is not finished. This report records what was verified against the real Azure development deployment, what was not executed and the findings. Nothing was deployed to production, nothing was published, Stripe live was not used, no real customer was charged, and `main` and `master` were not touched.
 
 ## 1. Merged pull requests (9.1.A verification)
 
@@ -136,3 +136,86 @@ Early deployment of Messenger and Prospecting (before Nexa-Api): no failure foun
 ## 16. Remaining for 9.1.B
 
 Verify the PR 8 dispute and refund fix with real Stripe objects on Azure; repeat Enterprise and LeadSphere suites after the merges; remaining USD scenarios; Messenger provider path (needs controlled recipients or sandbox); product workflow browser tests; monitoring review; admin browser acceptance after the owner deploys Nexa-Web. Migration of existing customers is **not** a gate (no active customers). Production deployment, Stripe live and commercial publication remain unauthorized. Do not start 9.1.C without explicit authorization.
+
+## 17. Final development acceptance (2026-12-09): what changed since section 16
+
+**Evidence classes used below:** *local deterministic* (unit and integration tests in the repositories), *deployed end to end* (deployed Azure development apps, real Stripe test mode, real Azure OpenAI), *read-only inspection*, *not executed*. The phase is **still not complete** (section 26).
+
+## 18. Signals: queue, weekly monitoring, scheduled execution (deployed end to end, 12 of 12)
+
+* **Queue.** At inspection `leadsphere-prospecting-function-dev` already had `SignalJobsQueueName=leadsphere-signal-jobs-dev` (queue empty, 0 dead letters, no production queue touched), so no change was needed. The earlier statement that the *dev* function pointed to the prod queue was a misattribution: the **production** function `leadsphere-prospecting-function-prod` has `SignalJobsQueueName=leadsphere-signal-jobs-prod`, a queue that **does not exist**, and logs "queue was not found". It also sends telemetry to the **development** Application Insights component. Neither was changed (production); creating the queue is a new Azure resource.
+* **Test** (synthetic Professional organization, Enforced on the LeadSphere API and the function): monitor created (201); baseline evaluated through the dev queue (one snapshot); an early manual evaluation was refused with the next allowed time (`400`, 7 days) and produced no new evaluation; the monitor was made due on this run's own record and the **timer function was invoked through the Functions admin endpoint** (202): the due monitor was evaluated; a second tick in the same window evaluated nothing (idempotent); an organization without a subscription was refused (402 `BILLING_SUBSCRIPTION_REQUIRED`); the monitor AI analysis recorded **actual tokens** (902); no open reservation; the queue ended empty with 0 dead letters. Modes restored.
+* **Not evidenced:** paid data-provider (SerpApi) metering for signal evaluations (no `ls_billing_usage` rows were produced by the synthetic company), and forced retry of a failed message (covered only by the repository unit tests: invalid payloads are acknowledged, other failures are retried or dead-lettered by Service Bus).
+
+## 19. `validate-config` 502: root cause and correction (deployed end to end, 8 of 8)
+
+* **Root cause (configuration):** in `leadsphere-api-dev` the settings `AI__AzureOpenAI__Endpoint` held the placeholder `https://your-resource.openai.azure.com` and `AI__AzureOpenAI__Deployment` was `gpt-4o-mini`, a deployment that does not exist in `nexa-open-ai` (a direct request returned `404 DeploymentNotFound`; the existing deployment is `whatsapp-bot`, which runs gpt-4o-mini). `AI__*` settings take precedence over the `AzureOpenAI__Chat*` settings, so every chat call failed and the check mapped the failure to `502 config_validation_unavailable`. A metering map `deployment → model` was also missing.
+* **Correction (development settings only; no code change, no PR needed; the approved model is unchanged):** endpoint `https://nexa-open-ai.openai.azure.com`, deployment `whatsapp-bot`, `BillingMetering__Deployments__whatsapp-bot=gpt-4o-mini`.
+* **Result:** Disabled: 200, `researchPerformed=false`, `consumesSearch=false`. Enforced: 200, 465 actual provider tokens recorded as one confirmed usage event, **0 search allowances consumed**, no search or company created, no open reservation; an organization without a subscription is refused (402) and charged nothing.
+* **Production:** `leadsphere-api-prod` carries the same placeholder endpoint and the same missing deployment. Not changed; included in `credential-rotation-plan.md` §6 and the deployment runbook §8.
+
+## 20. Enterprise and USD-only (deployed end to end)
+
+| Payment scenario | Checkout currency | Payment currency | Invoice currency | Adaptive Pricing | Result |
+|---|---|---|---|---|---|
+| Enterprise Checkout agreement: $1,500 for 4 cycles, then $2,000 (base plus one additional user), 2 licensed users effective | usd | usd | usd (6 + 6 invoices checked) | disabled | **pass** |
+| Enterprise invoiced agreement with dated percentage discount and a scheduled price change (Stripe subscription schedule) | n/a (invoiced) | usd | usd | n/a | **pass** |
+| NextHire AI Boost bought from the product UI, Costa Rica billing address | usd | usd | usd | disabled | **pass** |
+| LeadSphere AI Boost 5M, search pack (25), e-mail pack (5,000) bought from the product UI, Costa Rica billing address | usd | usd | usd | disabled | **pass** |
+| Full refund of an e-mail pack | usd | usd | refund `usd` | n/a | **pass** (earlier run) |
+| LeadSphere search packs, e-mails, additional user, AI Boost, trial conversion, dispute and refund (`ls62`, 48 of 50) | usd | usd | usd | disabled | pass; 2 assertions are **not testable** with real delivery ("nothing granted before the webhook": Stripe delivers immediately) and are covered by local deterministic tests; duplicate-event replay needs the endpoint secret and stays covered by the cross-product suite (68 of 68) |
+| Customer Portal | n/a | n/a | invoices usd | n/a | opened from both product UIs; the in-portal payment-method change was not driven |
+
+* **Enterprise suite: 64 of 64** (the previous 63 assertions plus the new currency check of every invoice, subscription, charge and PaymentIntent of the run). It includes the approved synthetic scenario: $1,500 for four months then $2,000, first-year total **$22,000** (four times 1,500 plus eight times 2,000), a $2,000 temporary-discount saving, **two licensed users** effective, standard MRR +2,000 with discounted recurring +1,500 during the promotion, and invoice product attribution and revenue reporting correct. The real EX2 agreement was not touched.
+* Purchases through the UI granted exactly: 5,000,000 AI tokens (NextHire and LeadSphere), 25 market searches, 5,000 e-mails. Every session had `adaptive_pricing.enabled=false` and no currency conversion.
+* The recurring *additional user* add-on needs a Stripe subscription; it is covered by the API suite and not purchasable by an organization on a manual plan.
+
+## 21. Product workflows in the deployed browsers (Playwright against the Azure apps)
+
+Matrix: English and Spanish, desktop and mobile, owner and member, synthetic organization with LeadSphere Professional and NextHire Professional (manual plans) plus a Stripe test customer. First pass 113 passed and 7 failed; the 5 test-selector failures were fixed and repeated (LeadSphere 17 of 17, including the Pre-Test).
+
+| Product | Verified in the UI | Not executed |
+|---|---|---|
+| NextHire | job created; candidate created **with a synthetic PDF resume** (upload path); template page; workflow draft opens; team page; every billing tab; **AI Boost bought from the UI through real Stripe Checkout** and the credit appears; Customer Portal opened; English and Spanish, desktop and mobile; member view | stage moves in the pipeline (drag and drop, only the add-application dialog was inspected); AI resume analysis by name (the upload ran, the Document Function path was verified separately 10 of 10); recruiter seat invitation (it e-mails a real address); recurring add-ons (unpublished) |
+| LeadSphere | AI Market Search **Check configuration** and bounded **Pre-Test (3 results)** in Enforced; saved list; campaign dialog (draft only, nothing sent); template; signals page with the plan quota; agent catalog; billing tabs; **AI Boost, search pack and e-mail pack bought from the UI**; Customer Portal; member view | full (non-pre-test) search from the UI; signal creation from a company; agent hiring; campaign launch and sending |
+
+**Findings from the browser run:**
+1. **NextHire Workflow Automation page shows the raw key `workflows.underConstruction.automationMessage`** in English and Spanish (missing translation): a product UI defect, minor. Corrective PR needed in Nexthire-Web.
+2. **Creating a message template with a name that already exists returns `500`** (`UX_message_templates_org_name` unique violation) instead of a controlled `409`. Corrective PR needed in Nexthire-Api (minor).
+3. The recurring add-on tab is empty for an organization on a manual plan (expected).
+
+## 22. Monitoring (read-only plus telemetry wiring)
+
+Telemetry wiring (existing Application Insights components only, no new resource): `leadsphere-api-dev` → `leadsphere-prospecting-function-dev` component; `nexthire-api-dev`, `nexa-api-dev` and `nexa-documents-function-dev` → `ins-nexa-messenger-function-dev` component (the Document Function's previous connection string pointed to a component that does not exist in the subscription). Windows App Service auto-instrumentation (`ApplicationInsightsAgent_EXTENSION_VERSION=~3`) captures requests, dependencies, exceptions and warning traces; the ingestion cost is the normal Application Insights data charge (a shared component stays within its free allowance at this volume; an owner decision if a dedicated component per app is wanted).
+
+| Backend | Evidence (last 3 hours, development) |
+|---|---|
+| Nexa-Api | 510 requests, 0 server errors (4xx are intended 401 and 404 responses); 3,313 SQL dependency calls, 0 failures; billing endpoints (`Check`, `Reserve`, `AiReserve`, `AiUsage`, `Capacity`, `Credits`, `Entitlements`) 0 failures except the expected 404 for organizations without entitlements; p95 about 1.1 s; Stripe webhook events: 0 failed in `NexaCoreDB-dev`; 0 open reservations |
+| Nexthire-Api | 420 requests, 0 server errors; 914 SQL calls, 0 failures |
+| Leadsphere-Api | 280 requests, 1 intended 401, p95 about 2.1 s |
+| Document Function | telemetry now flows: 47 requests, 0 failures |
+| Prospecting (dev) | 4 requests (real research, p95 about 20 s), 0 failures; the only warnings are the production function's missing-queue messages (section 18) which land in this component |
+| Messenger | no traffic, therefore no telemetry; Service Bus dead letters unchanged and not replayed |
+
+* **ObserveOnly telemetry (evidence of recorded would-be restrictions): verified.** With the mode ObserveOnly and a limit of 1, a second create succeeded and Application Insights recorded the warning `Billing would deny lists.max: BILLING_CAPACITY_EXCEEDED (limit_exceeded) [ObserveOnly]` from `leadsphere-api-dev` and `Billing would deny candidates.total.max: BILLING_CAPACITY_EXCEEDED (limit_exceeded) [ObserveOnly]` from `nexthire-api-dev`.
+* **Production observations (read-only):** `leadsphere-prospecting-function-prod` logs a `TaskCanceledException` for a SerpApi call and sends telemetry to the dev component; its signal queue is missing.
+* Not covered: Azure OpenAI service-side failures (no diagnostic settings were inspected), Service Bus metrics beyond queue counts, duplicate-processing queries beyond the idempotency assertions of the suites, and a metrics exporter for the `billing.*` meters (readiness T5).
+
+## 23. Messenger (prepared, not executed)
+
+`b91_messenger.py` (harness) is prepared and **refuses to send** unless the owner provides authorized recipients and the `--send` flag. Planned minimum real traffic: 2 e-mails (2 recipient units) and 1 WhatsApp message (1 unit), plus 1 duplicate re-submit that must send nothing and one deliberately refused address to prove failure reconciliation (reservation released, nothing charged). Evidence would be read from Nexa (usage and reservations by organization and product) and from the Messenger status endpoints (`sent` with the provider message id). Path: NextHire API (`POST api/v1/email/send`, `POST api/whatsapp/conversations/send-direct`) → Nexa reservation → Messenger → SendGrid or Twilio → status poll → confirmation. **Remaining blocker: authorized test recipients.** The e-mail worker is enabled in dev and no sandbox exists, so nothing was sent.
+
+## 24. Credential exposure
+
+A read-only inspection printed the historical Document Function credentials to a terminal once (they were already in git history). They are treated as compromised and are not reproduced anywhere. The detailed assessment was delivered privately to the owner and is deliberately not published in this public repository (see `credential-rotation-plan.md` §6). Rotation is required, shared with production, and was **not** performed.
+
+## 25. Documentation and PR
+
+Documentation branch synchronized with `develop` (clean merge, no evidence lost). This PR (6) remains a draft and is not merged. Updated: this report, the readiness checklist, the cross-product matrix, the integration manifest, both runbooks, the rotation plan and the Nexa-Web owner checklist.
+
+## 26. Remaining before Phase 9.1.B can be called complete
+
+* Messenger end-to-end with authorized recipients (blocker: owner).
+* Owner deployment of Nexa-Web, then the administration browser acceptance (blocker: owner).
+* Corrective PRs (minor, not yet created): Nexthire-Web raw i18n key; Nexthire-Api duplicate template 500. Production configuration findings need the owner (placeholder AI endpoint, missing signal queue, telemetry wiring, key rotation).
+* Not covered: NextHire pipeline stage moves, full LeadSphere search and signal creation in the UI, in-portal payment-method change, forced retry of a failed signal message, provider metering for signal evaluation.

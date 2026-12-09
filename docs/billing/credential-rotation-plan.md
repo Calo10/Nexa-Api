@@ -1,6 +1,6 @@
 # Historical credential rotation plan (Nexa-Document-Function)
 
-**Status: plan only.** Nothing was rotated, no git history was rewritten and no production setting was touched. No secret value appears in this document.
+**Status: plan only. Immediate coordinated rotation is REQUIRED (see §6).** Nothing was rotated, no git history was rewritten and no production setting was touched. No secret value appears in this document.
 
 ## 1. What is exposed
 
@@ -37,3 +37,15 @@ The repository is hosted on GitHub; treat both keys as exposed to anyone with re
 ## 5. Gate
 
 This is production gate **T2**. Dev rotation may be rehearsed first only with explicit authorization, because dev and prod can share the same resources.
+
+## 6. Additional accidental exposure on 2026-12-09
+
+During Phase 9.1.B the historical values of this file were printed once to a terminal while the repository file was being inspected. They were already present in git history; treat both credentials as **compromised**. The values are not reproduced in any report, terminal capture, screenshot or document.
+
+The detailed assessment (whether the credentials remain valid, which applications and environments depend on them, the exact replacement configuration and the app-by-app sequence) is **deliberately not stored in this repository**, because the repository is public and that detail would help an attacker. It was delivered privately to the owner. In summary:
+
+* the assessment was done read-only, by comparing values without printing them;
+* **rotation is required and was not performed**: it affects shared and production settings, which need explicit owner authorization, and development cannot be rotated in isolation when development and production share the same credentials;
+* the general sequence of §3 applies (regenerate the secondary key, move every consumer to it, restart, validate, regenerate the primary key, confirm the old value is rejected, then move the replacement to Key Vault references).
+
+**Related configuration finding (not a credential):** `AI__AzureOpenAI__Endpoint` is still the placeholder `https://your-resource.openai.azure.com` in `leadsphere-api-prod`, and the configured deployment does not exist in the resource. In development this was the root cause of `config_validation_unavailable` and was corrected there only (endpoint, deployment, metering map). Production should receive the same change in a maintenance window.

@@ -184,3 +184,15 @@ Stop and roll back (`production-rollback-runbook.md`) when any of these happens:
 * any customer-visible behavior changes while `Mode=Disabled`;
 * a product cannot reach Nexa-Api;
 * a published LeadSphere row appears without authorization.
+
+## 8. Phase 9.1.B additions (development findings that production must repeat; 2026-12-09)
+
+1. **USD only.** Stripe Adaptive Pricing is disabled per Checkout session by Nexa-Api; the account-level setting must also be verified in the live Dashboard. A non-USD presentment currency in live is a stop condition (readiness T16). Test and live keys, webhook secrets and catalogs stay separated (T17).
+2. **Webhook endpoint.** Use `/v1/integrations/stripe/webhook` (not the legacy `/v1/billing/webhooks/stripe`), API version `2025-12-15.clover`, and create the endpoint on the host that really serves Nexa-Api. Check that it receives events without CLI forwarding.
+3. **Azure OpenAI configuration per app.** `AI__AzureOpenAI__Endpoint` must be the real resource (it is the placeholder `https://your-resource.openai.azure.com` in `leadsphere-api-prod`), the deployment must exist in that resource, and `BillingMetering__Deployments__<deployment>` must map it to the priced model; otherwise chat and `validate-config` fail or Enforced refuses the call. Verify with one direct chat completion before enabling billing.
+4. **Application Insights per app.** Every backend needs a connection string (`APPLICATIONINSIGHTS_CONNECTION_STRING`; on Windows App Service also `ApplicationInsightsAgent_EXTENSION_VERSION=~3`). In development the three APIs had none; ObserveOnly acceptance needs the `Billing would deny` traces. `leadsphere-prospecting-function-prod` currently sends telemetry to the *development* component: fix before relying on production monitoring.
+5. **Service Bus queues.** Each function needs its own queue: `leadsphere-signal-jobs-prod` does not exist in `nexa-messenger` (the prod signal listener logs "queue was not found"). Creating it is a new Azure resource and needs approval. Dead letters from August (discovery dev 6 / prod 11) were not replayed.
+6. **Document Function** has no automatic deployment for `develop`; it was deployed manually (zip deploy of `57e6539`). Decide the pipeline before production.
+7. **Credentials.** `credential-rotation-plan.md` §6: a further accidental exposure was assessed privately; rotation is required before go-live and needs explicit owner authorization.
+8. **No customer migration** is part of the deployment (no active customers). Organizations without a subscription are internal or test organizations.
+9. **Nexa-Web** is deployed by the owner (`nexa-web-owner-deployment-checklist.md`); NexaAdminApi is a separate executable.
