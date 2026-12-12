@@ -559,7 +559,7 @@ public class AgreementService
     }
 
     // ================================================================== checkout link
-    public async Task<object> CheckoutLinkAsync(Guid id, string? billingEmail, string actor, CancellationToken ct)
+    public async Task<object> CheckoutLinkAsync(Guid id, string? billingEmail, string actor, CancellationToken ct, string? successUrl = null, string? cancelUrl = null)
     {
         var b = await _repo.LoadAsync(id, ct) ?? throw BillingException.NotFound("Agreement not found.");
         var a = b.Agreement;
@@ -578,8 +578,14 @@ public class AgreementService
 
         if (!string.IsNullOrWhiteSpace(billingEmail) && a.StripeCustomerId is null)
             await _account.EnsureCustomerAsync(a.OrgId, (await _orgs.GetOrganizationAsync(a.OrgId, ct))!.Name, billingEmail, ct);
-        var success = _account.ValidateRedirect(_options.Stripe.CheckoutSuccessUrl, "successUrl");
-        var cancel = _account.ValidateRedirect(_options.Stripe.CheckoutCancelUrl, "cancelUrl");
+        var success = _account.ValidateRedirect(successUrl ?? _account.DefaultRedirect(a.ProductKey, r => r.CheckoutSuccessUrl, _options.Stripe.CheckoutSuccessUrl), "successUrl");
+        var cancel = _account.ValidateRedirect(cancelUrl ?? _account.DefaultRedirect(a.ProductKey, r => r.CheckoutCancelUrl, _options.Stripe.CheckoutCancelUrl), "cancelUrl");
+        // One payable session at a time per organization and product: an older link can no longer create a second subscription.
+        foreach (var open in await _repo.ListOpenCheckoutsAsync(a.OrgId, a.ProductKey, ct))
+        {
+            await _stripe.ExpireCheckoutSessionAsync(open.StripeSessionId, ct);
+            await _orgs.SetCheckoutStatusAsync(open.Id, "expired", ct);
+        }
         var basePriceId = b.Items.Single(i => i.Kind == AgreementItemKind.Base && i.PriceChangeId is null).PlanPriceId;
         var checkoutId = await _orgs.CreateCheckoutSessionAsync(a.OrgId, a.ProductKey, "subscription", basePriceId, null, 1, null, ct);
         var metadata = SubscriptionMetadata(a);
@@ -758,6 +764,7 @@ public class AgreementService
                 a.ContractStartsAt, a.ContractEndsAt, a.DaysUntilDue, a.BillingEmail, a.CreatedBy, a.CreatedAt, a.UpdatedAt, a.Reason, a.BasePlanKey,
                 planId = a.PlanId, planKey = plan?.Key, a.StripeCustomerId, a.StripeSubscriptionId, a.StripeScheduleId,
                 subscriptionId = sub?.Id, subscriptionStatus = sub?.Status,
+                billingDates = BillingDatesNote(a),
             },
             items = b.Items.OrderBy(i => i.SortOrder).ThenBy(i => i.Version).Select(i => new
             {
@@ -804,8 +811,9 @@ public class AgreementService
     public async Task<object?> CustomerViewAsync(Guid orgId, string product, CancellationToken ct)
     {
         var sub = await _orgs.GetSubscriptionAsync(orgId, product, ct);
-        if (sub is null || sub.PlanId == Guid.Empty) return null;
-        var a = await _repo.GetByPlanAsync(sub.PlanId, ct);
+        var a = sub is null || sub.PlanId == Guid.Empty ? null : await _repo.GetByPlanAsync(sub.PlanId, ct);
+        // Before the first payment there is no subscription: the customer sees the agreement that is waiting for activation.
+        if (a is null || a.OrgId != orgId) a = await _repo.GetPendingAsync(orgId, product, ct);
         if (a is null || a.OrgId != orgId) return null;
         var d = JsonSerializer.SerializeToNode(await DetailAsync(a.Id, ct), CustomerJson)!.AsObject();
         static System.Text.Json.Nodes.JsonObject Pick(System.Text.Json.Nodes.JsonNode? n, params string[] keys)
@@ -839,7 +847,40 @@ public class AgreementService
             ["negotiatedEntitlements"] = new System.Text.Json.Nodes.JsonArray((d["entitlements"] as System.Text.Json.Nodes.JsonArray ?? new())
                 .Where(e => e?["negotiated"]?.GetValue<bool>() == true)
                 .Select(e => (System.Text.Json.Nodes.JsonNode?)Pick(e, "featureKey", "valueJson")).ToArray()),
+            // Everything the organization gets once the agreement is active (negotiated values and the inherited base-plan values).
+            ["effectiveEntitlements"] = PickAll(d["entitlements"], "featureKey", "valueJson", "negotiated"),
+            ["activation"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["pending"] = a.Status == "pending_activation" && a.ActivatedAt is null,
+                ["canActivate"] = a.BillingMode == "checkout" && a.Status == "pending_activation" && a.ActivatedAt is null,
+            },
+            ["billingDates"] = BillingDatesNote(a),
         };
+    }
+
+    /// <summary>
+    /// Contract dates are informational. In Checkout mode the first charge happens when the customer pays and the Stripe billing cycle starts
+    /// at that payment; contractStartsAt neither delays the payment nor schedules it, and contractEndsAt does not end the Stripe subscription.
+    /// </summary>
+    private static System.Text.Json.Nodes.JsonObject BillingDatesNote(AgreementRow a) => new()
+    {
+        ["firstChargeOn"] = a.ActivatedAt is null ? "payment" : "activated",
+        ["billingCycleStartsAt"] = a.ActivatedAt is null ? null : a.ActivatedAt?.ToString("o"),
+        ["contractDatesAreInformational"] = a.BillingMode == "checkout",
+        ["contractStartsAt"] = a.ContractStartsAt?.ToString("o"),
+        ["contractEndsAt"] = a.ContractEndsAt?.ToString("o"),
+    };
+
+    /// <summary>
+    /// Customer-initiated activation: creates a fresh private Checkout session on demand for the organization's pending agreement of the product.
+    /// The agreement is resolved from the caller's organization only, so another organization's agreement can never be reached.
+    /// </summary>
+    public async Task<object> CustomerCheckoutAsync(Guid orgId, string product, string actor, string? successUrl, string? cancelUrl, CancellationToken ct)
+    {
+        var a = await _repo.GetPendingAsync(orgId, product, ct) ?? throw BillingException.NotFound("There is no agreement waiting for activation for this product.");
+        if (a.OrgId != orgId || !string.Equals(a.ProductKey, product, StringComparison.OrdinalIgnoreCase)) throw BillingException.NotFound("There is no agreement waiting for activation for this product.");
+        if (a.BillingMode != "checkout") throw BillingException.Conflict("This agreement is activated by your account manager.", "not_checkout_agreement");
+        return await CheckoutLinkAsync(a.Id, null, actor, ct, successUrl, cancelUrl);
     }
 
     private static readonly JsonSerializerOptions CustomerJson = new(JsonSerializerDefaults.Web);
