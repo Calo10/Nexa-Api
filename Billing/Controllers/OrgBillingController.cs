@@ -141,6 +141,18 @@ public class OrgBillingController : ControllerBase
         return view is null ? throw new BillingException(404, "no_agreement", "No negotiated agreement for this product.") : Ok(view);
     }
 
+    /// <summary>
+    /// Starts the private Stripe Checkout of the organization's pending Enterprise agreement. The session is created on demand (links are never stored),
+    /// only for an owner / billing administrator, only for the caller's organization, and any earlier open session is expired first.
+    /// </summary>
+    [HttpPost("products/{product}/agreement/checkout")]
+    public async Task<IActionResult> AgreementCheckout(string product, [FromBody] AgreementCheckoutRequest? body, CancellationToken ct)
+    {
+        var caller = BillingManager;
+        if (_agreements is null) throw BillingException.NotFound("Agreements are not available.");
+        return Ok(await _agreements.CustomerCheckoutAsync(caller.OrgId, product.ToLowerInvariant(), $"user:{caller.UserId}", body?.SuccessUrl, body?.CancelUrl, ct));
+    }
+
     [HttpGet("invoices")]
     public async Task<IActionResult> Invoices([FromQuery] int take = 50, CancellationToken ct = default)
     {
@@ -176,7 +188,7 @@ public class OrgBillingController : ControllerBase
     public async Task<IActionResult> Portal([FromBody] PortalSessionRequest? body, CancellationToken ct)
     {
         var caller = BillingManager;
-        return Ok(new { url = await _account.CreatePortalSessionAsync(caller.OrgId, body?.ReturnUrl, ct) });
+        return Ok(new { url = await _account.CreatePortalSessionAsync(caller.OrgId, body?.ReturnUrl, ct, body?.Product?.Trim().ToLowerInvariant()) });
     }
 
     [HttpPost("products/{product}/subscription/change/preview")]

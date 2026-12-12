@@ -45,6 +45,12 @@ public class StripeBillingOptions
     public string? CheckoutCancelUrl { get; set; }
     public string? PortalReturnUrl { get; set; }
     /// <summary>
+    /// Per-product redirect URLs (key = product key, e.g. "leadsphere", "nexthire"). They take precedence over the global
+    /// CheckoutSuccessUrl / CheckoutCancelUrl / PortalReturnUrl, which remain the fallback. All of them are validated against
+    /// Billing:AllowedRedirectOrigins before use.
+    /// </summary>
+    public Dictionary<string, ProductRedirectOptions> Products { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>
     /// Customer Portal configuration id (bpc_...). Required to open the portal: the configuration must disable subscription updates and
     /// cancellation so plan changes always go through Nexa's policy (previews, downgrade scheduling, entitlements). Without it Stripe would
     /// apply the account's default portal, whose features Nexa does not control, so portal sessions are refused (fail closed).
@@ -54,6 +60,13 @@ public class StripeBillingOptions
     public string UpgradeProrationBehavior { get; set; } = "always_invoice";
     /// <summary>Allow catalog sync / customer creation against a live key. Off by default.</summary>
     public bool AllowLiveMode { get; set; }
+}
+
+public class ProductRedirectOptions
+{
+    public string? CheckoutSuccessUrl { get; set; }
+    public string? CheckoutCancelUrl { get; set; }
+    public string? PortalReturnUrl { get; set; }
 }
 
 public class AiBillingOptions
