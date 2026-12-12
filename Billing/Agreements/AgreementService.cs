@@ -375,6 +375,8 @@ public class AgreementService
             a.StripeCustomerId = customer.StripeCustomerId;
         }
         var plan = await _catalog.GetPlanAsync(a.PlanId!.Value, ct) ?? throw BillingException.NotFound("Agreement plan not found.");
+        var productName = (await _catalog.GetProductAsync(a.ProductKey, ct))?.Name ?? a.ProductKey;
+        var agreementName = StripeNaming.AgreementProduct(productName, org.Name);
         var productIds = b.Items.Where(i => i.StripeProductId is not null).GroupBy(i => i.ItemKey).ToDictionary(g => g.Key, g => g.First().StripeProductId!);
         foreach (var item in b.Items.Where(i => i.StripePriceId is null && i.Quantity > 0).OrderBy(i => i.Version))
         {
@@ -382,12 +384,12 @@ public class AgreementService
             if (!productIds.TryGetValue(item.ItemKey, out var productId))
             {
                 var product = isBase
-                    ? await _stripe.CreateProductAsync(a.Name, $"Negotiated agreement for {org.Name}",
-                        new Dictionary<string, string> { ["nexa_product"] = a.ProductKey, ["nexa_plan"] = plan.Key, ["nexa_org_id"] = a.OrgId.ToString(),
-                            ["nexa_agreement_id"] = a.Id.ToString(), ["nexa_custom"] = "true" }, $"nexa-plan-product-{plan.Id}", ct)
-                    : await _stripe.CreateProductAsync($"{a.Name} — {item.Description}", null,
-                        new Dictionary<string, string> { ["nexa_product"] = a.ProductKey, ["nexa_org_id"] = a.OrgId.ToString(), ["nexa_agreement_id"] = a.Id.ToString(),
-                            ["nexa_item_key"] = item.ItemKey, ["nexa_custom"] = "true" }, $"nexa-agr-product-{a.Id}-{item.ItemKey}", ct);
+                    ? await _stripe.CreateProductAsync(agreementName, $"Negotiated agreement for {org.Name}",
+                        new Dictionary<string, string>(StripeNaming.Metadata(_stripe.IsLiveKey, a.ProductKey, planKey: plan.Key, agreementId: a.Id, orgId: a.OrgId)) { ["nexa_custom"] = "true" },
+                        $"nexa-plan-product-{plan.Id}", ct)
+                    : await _stripe.CreateProductAsync(StripeNaming.AgreementItemProduct(productName, org.Name, item.Description), null,
+                        new Dictionary<string, string>(StripeNaming.Metadata(_stripe.IsLiveKey, a.ProductKey, agreementId: a.Id, orgId: a.OrgId)) { ["nexa_item_key"] = item.ItemKey, ["nexa_custom"] = "true" },
+                        $"nexa-agr-product-{a.Id}-{item.ItemKey}", ct);
                 productId = product.Id;
                 productIds[item.ItemKey] = productId;
                 if (isBase) await _catalog.SetPlanStripeProductIdAsync(plan.Id, productId, ct);
@@ -405,8 +407,8 @@ public class AgreementService
                 }
                 var planPrice = (await _catalog.ListPlanPricesAsync(new[] { plan.Id }, ct)).First(p => p.Id == item.PlanPriceId);
                 price = await _stripe.CreatePriceAsync(productId, item.UnitAmountMinor, a.Currency, a.BillingInterval, planPrice.LookupKey,
-                    new Dictionary<string, string> { ["nexa_plan"] = plan.Key, ["nexa_plan_price_id"] = planPrice.Id.ToString(), ["nexa_agreement_id"] = a.Id.ToString() },
-                    $"nexa-plan-price-{planPrice.Id}", ct);
+                    new Dictionary<string, string>(StripeNaming.Metadata(_stripe.IsLiveKey, a.ProductKey, planKey: plan.Key, agreementId: a.Id, orgId: a.OrgId)) { ["nexa_plan_price_id"] = planPrice.Id.ToString() },
+                    $"nexa-plan-price-{planPrice.Id}", ct, StripeNaming.PriceNickname(agreementName, a.BillingInterval));
                 await _catalog.SetPlanPriceStripeIdAsync(planPrice.Id, price.Id, ct);
                 planPriceId = planPrice.Id;
             }
@@ -414,8 +416,8 @@ public class AgreementService
             {
                 price = await _stripe.CreatePriceAsync(productId, item.UnitAmountMinor, a.Currency, a.BillingInterval,
                     $"nexa_agr_{a.Id:N}_{item.ItemKey}_v{item.Version}",
-                    new Dictionary<string, string> { ["nexa_agreement_id"] = a.Id.ToString(), ["nexa_item_key"] = item.ItemKey, ["nexa_item_version"] = item.Version.ToString() },
-                    $"nexa-agr-price-{item.Id}", ct);
+                    new Dictionary<string, string>(StripeNaming.Metadata(_stripe.IsLiveKey, a.ProductKey, agreementId: a.Id, orgId: a.OrgId)) { ["nexa_item_key"] = item.ItemKey, ["nexa_item_version"] = item.Version.ToString() },
+                    $"nexa-agr-price-{item.Id}", ct, StripeNaming.PriceNickname(StripeNaming.AgreementItemProduct(productName, org.Name, item.Description), a.BillingInterval));
             }
             await _repo.SetItemStripeAsync(item.Id, productId, price.Id, planPriceId, ct);
             item.StripeProductId = productId;

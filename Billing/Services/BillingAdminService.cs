@@ -297,11 +297,13 @@ public partial class BillingAdminService
             var (id, live) = await _stripe.CreateCustomerAsync(orgId, org.Name, null, ct);
             return (id, live, null, org.Name);
         }, ct);
-        var stripeProduct = await _stripe.CreateProductAsync(req.Name, $"Custom agreement for {org.Name}",
-            new Dictionary<string, string> { ["nexa_product"] = product, ["nexa_plan"] = key, ["nexa_org_id"] = orgId.ToString() }, $"nexa-plan-product-{planId}", ct);
+        var stripeProduct = await _stripe.CreateProductAsync(
+            StripeNaming.AgreementProduct((await _catalog.GetProductAsync(product, ct))?.Name ?? product, org.Name), $"Custom agreement for {org.Name}",
+            StripeNaming.Metadata(_stripe.IsLiveKey, product, planKey: key, orgId: orgId), $"nexa-plan-product-{planId}", ct);
         await _catalog.SetPlanStripeProductIdAsync(planId, stripeProduct.Id, ct);
         var stripePrice = await _stripe.CreatePriceAsync(stripeProduct.Id, req.AmountMinor, req.Currency, req.Interval, price.LookupKey,
-            new Dictionary<string, string> { ["nexa_plan"] = key, ["nexa_plan_price_id"] = price.Id.ToString() }, $"nexa-plan-price-{price.Id}", ct);
+            new Dictionary<string, string>(StripeNaming.Metadata(_stripe.IsLiveKey, product, planKey: key, orgId: orgId)) { ["nexa_plan_price_id"] = price.Id.ToString() },
+            $"nexa-plan-price-{price.Id}", ct, StripeNaming.PriceNickname(stripeProduct.Name, req.Interval));
         await _catalog.SetPlanPriceStripeIdAsync(price.Id, stripePrice.Id, ct);
         if (req.BillingMode == "checkout")
         {

@@ -36,6 +36,9 @@ public class CatalogSyncService
             throw new BillingException(409, "stripe_live_mode_blocked", "Catalog sync against a live Stripe account requires Billing:Stripe:AllowLiveMode=true.");
 
         var actions = new List<CatalogSyncAction>();
+        var live = _stripe.IsLiveKey;
+        var productNames = (await _catalog.ListProductsAsync(false, ct)).ToDictionary(x => x.Code, x => x.Name, StringComparer.OrdinalIgnoreCase);
+        string ProductName(string code) => productNames.TryGetValue(code, out var n) && !string.IsNullOrWhiteSpace(n) ? n : code;
         var plans = (await _catalog.ListPlansAsync(productCode, ct)).Where(p => p.IsActive && p.ProductKey is not null && (p.IsPublic || p.IsCustom || includeUnpublished)).ToList();
         var prices = await _catalog.ListPlanPricesAsync(plans.Select(p => p.Id), ct);
 
@@ -44,6 +47,9 @@ public class CatalogSyncService
             var planPrices = prices.Where(p => p.PlanId == plan.Id && p.IsActive && p.EffectiveTo is null).ToList();
             if (planPrices.Count == 0) continue;
             var stripeProductId = plan.StripeProductId;
+            var planProductName = StripeNaming.PlanProduct(ProductName(plan.ProductKey!), plan.Name);
+            var planMeta = StripeNaming.Metadata(live, plan.ProductKey!, planKey: plan.Key);
+            if (stripeProductId is not null) await ReconcileProductAsync("plan", plan.Key, stripeProductId, planProductName, planMeta, dryRun, actions, ct);
             foreach (var price in planPrices)
             {
                 if (!NexaApi.Billing.Domain.BillingCurrency.IsUsd(price.Currency))
@@ -51,9 +57,12 @@ public class CatalogSyncService
                     actions.Add(new("plan_price", price.LookupKey, "blocked_non_usd", null, $"currency {price.Currency}; billing is USD only"));
                     continue;
                 }
+                var planNickname = StripeNaming.PriceNickname(planProductName, price.BillingInterval);
+                var planPriceMeta = StripeNaming.Metadata(live, plan.ProductKey!, planKey: plan.Key);
                 if (!string.IsNullOrEmpty(price.StripePriceId))
                 {
                     actions.Add(new("plan_price", price.LookupKey, "already_linked", price.StripePriceId, null));
+                    await ReconcilePriceAsync("plan_price", price.LookupKey, price.StripePriceId, planNickname, planPriceMeta, dryRun, actions, ct);
                     continue;
                 }
                 var existing = await _stripe.FindPriceByLookupKeyAsync(price.LookupKey, ct);
@@ -72,6 +81,7 @@ public class CatalogSyncService
                         if (stripeProductId is null) { stripeProductId = existing.ProductId; await _catalog.SetPlanStripeProductIdAsync(plan.Id, stripeProductId, ct); }
                     }
                     actions.Add(new("plan_price", price.LookupKey, dryRun ? "would_link" : "linked", existing.Id, null));
+                    if (!dryRun) await ReconcilePriceAsync("plan_price", price.LookupKey, existing.Id, planNickname, planPriceMeta, dryRun, actions, ct);
                     continue;
                 }
 
@@ -84,15 +94,14 @@ public class CatalogSyncService
                 }
                 if (stripeProductId is null)
                 {
-                    var product = await _stripe.CreateProductAsync(plan.Name, plan.Description,
-                        new Dictionary<string, string> { ["nexa_product"] = plan.ProductKey!, ["nexa_plan"] = plan.Key }, $"nexa-plan-product-{plan.Id}", ct);
+                    var product = await _stripe.CreateProductAsync(planProductName, plan.Description, planMeta, $"nexa-plan-product-{plan.Id}", ct);
                     stripeProductId = product.Id;
                     await _catalog.SetPlanStripeProductIdAsync(plan.Id, product.Id, ct);
                     actions.Add(new("plan", plan.Key, "created_product", product.Id, null));
                 }
                 var created = await _stripe.CreatePriceAsync(stripeProductId, price.UnitAmountMinor, price.Currency, price.BillingInterval, price.LookupKey,
-                    new Dictionary<string, string> { ["nexa_plan"] = plan.Key, ["nexa_plan_price_id"] = price.Id.ToString(), ["nexa_version"] = price.Version.ToString() },
-                    $"nexa-plan-price-{price.Id}", ct);
+                    new Dictionary<string, string>(planPriceMeta) { ["nexa_plan_price_id"] = price.Id.ToString(), ["nexa_version"] = price.Version.ToString() },
+                    $"nexa-plan-price-{price.Id}", ct, planNickname);
                 await _catalog.SetPlanPriceStripeIdAsync(price.Id, created.Id, ct);
                 actions.Add(new("plan_price", price.LookupKey, "created_price", created.Id, null));
             }
@@ -103,6 +112,9 @@ public class CatalogSyncService
         foreach (var addon in addons)
         {
             var stripeProductId = addon.StripeProductId;
+            var addonProductName = StripeNaming.AddonProduct(ProductName(addon.ProductKey), addon.Name);
+            var addonMeta = StripeNaming.Metadata(live, addon.ProductKey, addonCode: addon.Code);
+            if (stripeProductId is not null) await ReconcileProductAsync("addon", addon.Code, stripeProductId, addonProductName, addonMeta, dryRun, actions, ct);
             foreach (var price in addonPrices.Where(p => p.AddonId == addon.Id))
             {
                 if (!NexaApi.Billing.Domain.BillingCurrency.IsUsd(price.Currency))
@@ -111,7 +123,13 @@ public class CatalogSyncService
                     continue;
                 }
                 var interval = price.BillingInterval == "one_time" ? null : price.BillingInterval;
-                if (!string.IsNullOrEmpty(price.StripePriceId)) { actions.Add(new("addon_price", price.LookupKey, "already_linked", price.StripePriceId, null)); continue; }
+                var addonNickname = StripeNaming.PriceNickname(addonProductName, price.BillingInterval);
+                if (!string.IsNullOrEmpty(price.StripePriceId))
+                {
+                    actions.Add(new("addon_price", price.LookupKey, "already_linked", price.StripePriceId, null));
+                    await ReconcilePriceAsync("addon_price", price.LookupKey, price.StripePriceId, addonNickname, addonMeta, dryRun, actions, ct);
+                    continue;
+                }
                 var existing = await _stripe.FindPriceByLookupKeyAsync(price.LookupKey, ct);
                 if (existing is not null)
                 {
@@ -126,6 +144,7 @@ public class CatalogSyncService
                         if (stripeProductId is null) { stripeProductId = existing.ProductId; await _catalog.SetAddonStripeProductIdAsync(addon.Id, stripeProductId, ct); }
                     }
                     actions.Add(new("addon_price", price.LookupKey, dryRun ? "would_link" : "linked", existing.Id, null));
+                    if (!dryRun) await ReconcilePriceAsync("addon_price", price.LookupKey, existing.Id, addonNickname, addonMeta, dryRun, actions, ct);
                     continue;
                 }
                 if (dryRun)
@@ -137,18 +156,40 @@ public class CatalogSyncService
                 }
                 if (stripeProductId is null)
                 {
-                    var product = await _stripe.CreateProductAsync(addon.Name, addon.Description,
-                        new Dictionary<string, string> { ["nexa_product"] = addon.ProductKey, ["nexa_addon"] = addon.Code }, $"nexa-addon-product-{addon.Id}", ct);
+                    var product = await _stripe.CreateProductAsync(addonProductName, addon.Description, addonMeta, $"nexa-addon-product-{addon.Id}", ct);
                     stripeProductId = product.Id;
                     await _catalog.SetAddonStripeProductIdAsync(addon.Id, product.Id, ct);
                     actions.Add(new("addon", addon.Code, "created_product", product.Id, null));
                 }
                 var created = await _stripe.CreatePriceAsync(stripeProductId, price.UnitAmountMinor, price.Currency, interval, price.LookupKey,
-                    new Dictionary<string, string> { ["nexa_addon"] = addon.Code, ["nexa_addon_price_id"] = price.Id.ToString() }, $"nexa-addon-price-{price.Id}", ct);
+                    new Dictionary<string, string>(addonMeta) { ["nexa_addon_price_id"] = price.Id.ToString() }, $"nexa-addon-price-{price.Id}", ct, addonNickname);
                 await _catalog.SetAddonPriceStripeIdAsync(price.Id, created.Id, ct);
                 actions.Add(new("addon_price", price.LookupKey, "created_price", created.Id, null));
             }
         }
         return actions;
     }
+
+    /// <summary>Renames a linked Stripe product in place when its name or canonical metadata differ. The product id never changes.</summary>
+    private async Task ReconcileProductAsync(string kind, string key, string productId, string name, Dictionary<string, string> meta, bool dryRun,
+        List<CatalogSyncAction> actions, CancellationToken ct)
+    {
+        var current = await _stripe.GetProductAsync(productId, ct);
+        if (current.Name == name && Covers(current.Metadata, meta)) return;
+        if (!dryRun) await _stripe.UpdateProductAsync(productId, name, meta, ct);
+        actions.Add(new(kind, key, dryRun ? "would_rename" : "renamed", productId, $"{current.Name} → {name}"));
+    }
+
+    /// <summary>Sets the nickname / canonical metadata of a linked Stripe price in place. Amount, currency and interval are never touched.</summary>
+    private async Task ReconcilePriceAsync(string kind, string key, string priceId, string nickname, Dictionary<string, string> meta, bool dryRun,
+        List<CatalogSyncAction> actions, CancellationToken ct)
+    {
+        var current = await _stripe.GetPriceAsync(priceId, ct);
+        if (current.Nickname == nickname && Covers(current.Metadata, meta)) return;
+        if (!dryRun) await _stripe.UpdatePriceAsync(priceId, nickname, meta, ct);
+        actions.Add(new(kind, key, dryRun ? "would_rename" : "renamed", priceId, $"{current.Nickname ?? "(none)"} → {nickname}"));
+    }
+
+    private static bool Covers(IDictionary<string, string>? actual, Dictionary<string, string> expected) =>
+        expected.All(kv => actual is not null && actual.TryGetValue(kv.Key, out var v) && v == kv.Value);
 }
