@@ -59,6 +59,13 @@ public class AuthService : IAuthService
         var existingUser = await _authRepository.GetUserByEmailAsync(normalizedEmail, cancellationToken: cancellationToken);
         Guid? userId = existingUser?.Id;
 
+        // Public registration closed: an unknown address gets the same generic success response (no enumeration) but nothing is stored or sent.
+        if (existingUser is null && !RegistrationPolicy.AllowsNewUsers(_configuration))
+        {
+            _logger.LogWarning("Magic link requested for an unknown address while public registration is closed; ignored");
+            return new MagicLinkResponse { Success = true, Token = null, ExpiresAt = expiresAt };
+        }
+
         await _authRepository.InsertMagicLinkAsync(
             email,
             userId,
@@ -120,9 +127,20 @@ public class AuthService : IAuthService
         }
         else
         {
-            // Create new user
-            userId = await _authRepository.CreateUserAsync(magicLink.Email, null, cancellationToken: cancellationToken);
+            // Link issued for an address that had no account: reuse the account if it exists now, otherwise only create it while public registration is open
+            // (tokens issued before registration was closed cannot create users either).
             user = await _authRepository.GetUserByEmailAsync(magicLink.EmailNormalized, cancellationToken: cancellationToken);
+            if (user is null)
+            {
+                if (!RegistrationPolicy.AllowsNewUsers(_configuration))
+                {
+                    _logger.LogWarning("Magic link for an unknown address rejected: public registration is closed");
+                    return null; // generic 401
+                }
+                await _authRepository.CreateUserAsync(magicLink.Email, null, cancellationToken: cancellationToken);
+                user = await _authRepository.GetUserByEmailAsync(magicLink.EmailNormalized, cancellationToken: cancellationToken);
+            }
+            userId = user?.Id ?? Guid.Empty;
         }
 
         if (user == null)
