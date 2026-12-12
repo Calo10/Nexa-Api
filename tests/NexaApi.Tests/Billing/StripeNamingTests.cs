@@ -28,6 +28,16 @@ public class StripeNamingTests
     public void Price_nicknames_carry_the_interval(string interval, string expected) =>
         Assert.Equal(expected, StripeNaming.PriceNickname("LeadSphere – Starter", interval));
 
+    [Theory]
+    [InlineData("Additional user", "Additional User")]
+    [InlineData("25 additional AI searches", "25 Additional AI Searches")]
+    [InlineData("5,000 additional emails", "5,000 Additional Emails")]
+    [InlineData("Additional 25 GB storage", "Additional 25 GB Storage")]
+    [InlineData("AI Boost 5M", "AI Boost 5M")]
+    [InlineData("Additional WhatsApp Number", "Additional WhatsApp Number")]
+    public void Addon_display_names_are_capitalized_without_changing_quantities(string catalog, string expected) =>
+        Assert.Equal("LeadSphere – " + expected, StripeNaming.AddonProduct("LeadSphere", catalog));
+
     [Fact]
     public void Metadata_uses_canonical_identifiers_and_environment()
     {
