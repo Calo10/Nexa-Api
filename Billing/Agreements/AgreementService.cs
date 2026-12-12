@@ -710,7 +710,8 @@ public class AgreementService
         var activated = a.ActivatedAt is not null;
         var cycle = activated ? AgreementMath.CycleContaining(anchor, a.BillingInterval, now) : 0;
         var currentItems = AgreementMath.ItemsAt(terms, anchor, cycle);
-        var currentDiscounts = activated ? AgreementMath.DiscountsAt(terms, anchor, cycle) : Array.Empty<AgreementDiscountTerm>();
+        // Before the first payment the view is a projection as if the customer paid now (cycle 1 of the contract), flagged as projected.
+        var currentDiscounts = AgreementMath.DiscountsAt(terms, anchor, cycle);
         var (subtotal, applied, total) = AgreementMath.PriceCycle(currentItems, currentDiscounts);
         var org = await _orgs.GetOrganizationAsync(a.OrgId, ct);
         var plan = a.PlanId is null ? null : await _catalog.GetPlanAsync(a.PlanId.Value, ct);
@@ -726,7 +727,6 @@ public class AgreementService
             c.Status == "canceled" ? "canceled" : activated && (c.AppliesAt ?? c.EffectiveAt) <= now ? "applied" : c.Status;
 
         var transitions = new List<AgreementTransition>();
-        if (activated)
         {
             foreach (var w in projection.DiscountWindows)
             {
@@ -786,7 +786,7 @@ public class AgreementService
                 cycle = activated ? cycle + 1 : (int?)null,
                 periodStartsAt = activated ? AgreementMath.CycleStart(anchor, a.BillingInterval, cycle) : (DateTimeOffset?)null,
                 periodEndsAt = activated ? AgreementMath.CycleStart(anchor, a.BillingInterval, cycle + 1) : (DateTimeOffset?)null,
-                subtotalMinor = subtotal, discountMinor = subtotal - total, totalMinor = total, discounts = applied,
+                subtotalMinor = subtotal, discountMinor = subtotal - total, totalMinor = total, discounts = applied, projected = !activated,
             },
             promotion = new
             {
@@ -841,7 +841,7 @@ public class AgreementService
             ["items"] = PickAll(d["items"], "description", "kind", "unitAmountMinor", "quantity", "amountMinor", "addonCode"),
             ["discounts"] = PickAll(d["discounts"], "description", "type", "amountOffMinor", "percentOff", "duration", "cycles", "effectiveFrom", "effectiveUntil", "status"),
             ["priceChanges"] = changes,
-            ["current"] = Pick(d["current"], "cycle", "periodStartsAt", "periodEndsAt", "subtotalMinor", "discountMinor", "totalMinor"),
+            ["current"] = Pick(d["current"], "cycle", "periodStartsAt", "periodEndsAt", "subtotalMinor", "discountMinor", "totalMinor", "projected"),
             ["promotion"] = Pick(d["promotion"], "status", "startsAt", "endsAt", "permanent", "promotionalTotalMinor", "postPromotionTotalMinor", "remainingCycles"),
             ["transitions"] = PickAll(d["transitions"], "at", "kind", "totalAfterMinor"),
             ["negotiatedEntitlements"] = new System.Text.Json.Nodes.JsonArray((d["entitlements"] as System.Text.Json.Nodes.JsonArray ?? new())
