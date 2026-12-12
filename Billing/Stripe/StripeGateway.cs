@@ -48,9 +48,15 @@ public interface IStripeGateway
     Task<Subscription> SetCancelAtPeriodEndAsync(string subscriptionId, bool cancel, CancellationToken ct);
     Task<Subscription> CreateInvoicedSubscriptionAsync(string customerId, string priceId, int daysUntilDue, IDictionary<string, string> metadata, string idempotencyKey, CancellationToken ct);
     Task<Price?> FindPriceByLookupKeyAsync(string lookupKey, CancellationToken ct);
+    Task<Product> GetProductAsync(string productId, CancellationToken ct);
+    /// <summary>Renames a product and merges metadata in place (the Stripe product id never changes).</summary>
+    Task<Product> UpdateProductAsync(string productId, string name, IDictionary<string, string> metadata, CancellationToken ct);
+    /// <summary>Sets the nickname and merges metadata of a price in place (amount, currency and interval are immutable and untouched).</summary>
+    Task<Price> UpdatePriceAsync(string priceId, string nickname, IDictionary<string, string> metadata, CancellationToken ct);
+    Task<Price> GetPriceAsync(string priceId, CancellationToken ct);
     Task<Product> CreateProductAsync(string name, string? description, IDictionary<string, string> metadata, string idempotencyKey, CancellationToken ct);
     Task<Price> CreatePriceAsync(string productId, long unitAmountMinor, string currency, string? interval, string lookupKey, IDictionary<string, string> metadata,
-        string idempotencyKey, CancellationToken ct);
+        string idempotencyKey, CancellationToken ct, string? nickname = null);
     Event ConstructEvent(string payload, string signatureHeader);
 
     // ---- negotiated agreements
@@ -311,6 +317,13 @@ public class StripeGateway : IStripeGateway
         return list.Data.FirstOrDefault();
     }
 
+    public Task<Product> GetProductAsync(string productId, CancellationToken ct) => new ProductService(Client).GetAsync(productId, null, null, ct);
+    public Task<Price> GetPriceAsync(string priceId, CancellationToken ct) => new PriceService(Client).GetAsync(priceId, null, null, ct);
+    public Task<Product> UpdateProductAsync(string productId, string name, IDictionary<string, string> metadata, CancellationToken ct) =>
+        new ProductService(Client).UpdateAsync(productId, new ProductUpdateOptions { Name = name, Metadata = new Dictionary<string, string>(metadata) }, null, ct);
+    public Task<Price> UpdatePriceAsync(string priceId, string nickname, IDictionary<string, string> metadata, CancellationToken ct) =>
+        new PriceService(Client).UpdateAsync(priceId, new PriceUpdateOptions { Nickname = nickname, Metadata = new Dictionary<string, string>(metadata) }, null, ct);
+
     public Task<Product> CreateProductAsync(string name, string? description, IDictionary<string, string> metadata, string idempotencyKey, CancellationToken ct) =>
         new ProductService(Client).CreateAsync(new ProductCreateOptions
         {
@@ -320,9 +333,10 @@ public class StripeGateway : IStripeGateway
         }, Idem(idempotencyKey), ct);
 
     public Task<Price> CreatePriceAsync(string productId, long unitAmountMinor, string currency, string? interval, string lookupKey, IDictionary<string, string> metadata,
-        string idempotencyKey, CancellationToken ct) =>
+        string idempotencyKey, CancellationToken ct, string? nickname = null) =>
         new PriceService(Client).CreateAsync(new PriceCreateOptions
         {
+            Nickname = nickname,
             Product = productId,
             UnitAmount = unitAmountMinor,
             Currency = NexaApi.Billing.Domain.BillingCurrency.Require(currency).ToLowerInvariant(),
