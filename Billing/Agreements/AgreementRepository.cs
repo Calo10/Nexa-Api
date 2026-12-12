@@ -145,6 +145,25 @@ public class AgreementRepository
             new { K = key }, cancellationToken: ct));
     }
 
+    /// <summary>The organization's agreement for the product that is waiting for its first payment (newest first), or null.</summary>
+    public async Task<AgreementRow?> GetPendingAsync(Guid orgId, string productKey, CancellationToken ct)
+    {
+        using var c = _db.CreateConnection();
+        return await c.QueryFirstOrDefaultAsync<AgreementRow>(new CommandDefinition(
+            $"SELECT TOP 1 {AgreementColumns} FROM custom_agreements WHERE org_id = @O AND product_key = @P AND status = 'pending_activation' AND activated_at IS NULL ORDER BY created_at DESC",
+            new { O = orgId, P = productKey }, cancellationToken: ct));
+    }
+
+    /// <summary>Stripe ids of the organization's still-open subscription Checkout sessions for the product.</summary>
+    public async Task<List<(Guid Id, string StripeSessionId)>> ListOpenCheckoutsAsync(Guid orgId, string productKey, CancellationToken ct)
+    {
+        using var c = _db.CreateConnection();
+        var rows = await c.QueryAsync<(Guid Id, string StripeSessionId)>(new CommandDefinition(
+            "SELECT id AS Id, stripe_session_id AS StripeSessionId FROM billing_checkout_sessions WHERE org_id = @O AND product_key = @P AND kind = 'subscription' AND status = 'open' AND stripe_session_id IS NOT NULL",
+            new { O = orgId, P = productKey }, cancellationToken: ct));
+        return rows.ToList();
+    }
+
     public async Task<AgreementRow?> GetByPlanAsync(Guid planId, CancellationToken ct)
     {
         using var c = _db.CreateConnection();

@@ -29,6 +29,8 @@ public interface IStripeGateway
     Task<Subscription> GetSubscriptionAsync(string subscriptionId, CancellationToken ct);
     Task<Invoice> GetInvoiceAsync(string invoiceId, CancellationToken ct);
     Task<Session> GetCheckoutSessionAsync(string sessionId, CancellationToken ct);
+    /// <summary>Expires an open Checkout session so it can no longer be paid (no error when it is already complete or expired).</summary>
+    Task ExpireCheckoutSessionAsync(string sessionId, CancellationToken ct);
     Task<Charge> GetChargeAsync(string chargeId, CancellationToken ct);
     Task<Dispute> GetDisputeAsync(string disputeId, CancellationToken ct);
     /// <summary>Authoritative payment state of a PaymentIntent (refunds and disputes), independent of webhook arrival order; null when Stripe has no charge for it.</summary>
@@ -164,6 +166,12 @@ public class StripeGateway : IStripeGateway
         new SubscriptionService(Client).GetAsync(subscriptionId, new SubscriptionGetOptions { Expand = new List<string> { "items.data.price" } }, null, ct);
 
     public Task<Invoice> GetInvoiceAsync(string invoiceId, CancellationToken ct) => new InvoiceService(Client).GetAsync(invoiceId, null, null, ct);
+
+    public async Task ExpireCheckoutSessionAsync(string sessionId, CancellationToken ct)
+    {
+        try { await new SessionService(Client).ExpireAsync(sessionId, null, null, ct); }
+        catch (StripeException ex) when (ex.StripeError?.Code is "resource_missing" or "checkout_session_expired" || ex.HttpStatusCode == System.Net.HttpStatusCode.BadRequest) { }
+    }
 
     public Task<Session> GetCheckoutSessionAsync(string sessionId, CancellationToken ct) => new SessionService(Client).GetAsync(sessionId, null, null, ct);
 

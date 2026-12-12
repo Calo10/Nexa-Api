@@ -47,8 +47,8 @@ public class BillingAccountService
         if (existing is not null && !existing.IsCardlessTrial && SubscriptionStatus.Live.Contains(existing.Status) && existing.Status != SubscriptionStatus.Incomplete)
             throw BillingException.Conflict("The organization already has a subscription for this product. Use the plan change endpoint instead.", "subscription_exists");
 
-        var success = ValidateRedirect(successUrl ?? _options.Stripe.CheckoutSuccessUrl, "successUrl");
-        var cancel = ValidateRedirect(cancelUrl ?? _options.Stripe.CheckoutCancelUrl, "cancelUrl");
+        var success = ValidateRedirect(successUrl ?? DefaultRedirect(product, r => r.CheckoutSuccessUrl, _options.Stripe.CheckoutSuccessUrl), "successUrl");
+        var cancel = ValidateRedirect(cancelUrl ?? DefaultRedirect(product, r => r.CheckoutCancelUrl, _options.Stripe.CheckoutCancelUrl), "cancelUrl");
         var customer = await EnsureCustomerAsync(orgId, org.Name, userEmail, ct);
 
         var checkoutId = await _orgs.CreateCheckoutSessionAsync(orgId, product, "subscription", price.Id, null, 1, userId, ct);
@@ -83,8 +83,8 @@ public class BillingAccountService
             throw BillingException.Conflict("The organization already has a live Stripe subscription for this product. Cancel it before activating the agreement.",
                 "subscription_exists");
 
-        var success = ValidateRedirect(_options.Stripe.CheckoutSuccessUrl, "successUrl");
-        var cancel = ValidateRedirect(_options.Stripe.CheckoutCancelUrl, "cancelUrl");
+        var success = ValidateRedirect(DefaultRedirect(product, r => r.CheckoutSuccessUrl, _options.Stripe.CheckoutSuccessUrl), "successUrl");
+        var cancel = ValidateRedirect(DefaultRedirect(product, r => r.CheckoutCancelUrl, _options.Stripe.CheckoutCancelUrl), "cancelUrl");
         var customer = await EnsureCustomerAsync(orgId, org.Name, billingEmail, ct);
         var checkoutId = await _orgs.CreateCheckoutSessionAsync(orgId, product, "subscription", price.Id, null, 1, null, ct);
         var metadata = new Dictionary<string, string>
@@ -124,8 +124,8 @@ public class BillingAccountService
                     ?? throw BillingException.Conflict("The add-on has no active price.", "price_not_available");
         if (string.IsNullOrEmpty(price.StripePriceId)) throw BillingException.Conflict("The add-on price is not synchronized with Stripe yet.", "price_not_synced");
 
-        var success = ValidateRedirect(successUrl ?? _options.Stripe.CheckoutSuccessUrl, "successUrl");
-        var cancel = ValidateRedirect(cancelUrl ?? _options.Stripe.CheckoutCancelUrl, "cancelUrl");
+        var success = ValidateRedirect(successUrl ?? DefaultRedirect(product, r => r.CheckoutSuccessUrl, _options.Stripe.CheckoutSuccessUrl), "successUrl");
+        var cancel = ValidateRedirect(cancelUrl ?? DefaultRedirect(product, r => r.CheckoutCancelUrl, _options.Stripe.CheckoutCancelUrl), "cancelUrl");
         var customer = await EnsureCustomerAsync(orgId, org.Name, userEmail, ct);
 
         var checkoutId = await _orgs.CreateCheckoutSessionAsync(orgId, product, "addon", null, price.Id, quantity, userId, ct);
@@ -140,12 +140,12 @@ public class BillingAccountService
         return new CheckoutResult(checkoutId, session.Id, session.Url);
     }
 
-    public async Task<string> CreatePortalSessionAsync(Guid orgId, string? returnUrl, CancellationToken ct)
+    public async Task<string> CreatePortalSessionAsync(Guid orgId, string? returnUrl, CancellationToken ct, string? product = null)
     {
         if (string.IsNullOrWhiteSpace(_options.Stripe.PortalConfigurationId))
             throw BillingException.Conflict("The billing portal is not configured yet. Contact support.", "portal_not_configured");
         var customer = await _orgs.GetCustomerAsync(orgId, ct) ?? throw BillingException.NotFound("The organization has no billing account yet.");
-        var url = ValidateRedirect(returnUrl ?? _options.Stripe.PortalReturnUrl, "returnUrl");
+        var url = ValidateRedirect(returnUrl ?? DefaultRedirect(product, r => r.PortalReturnUrl, _options.Stripe.PortalReturnUrl), "returnUrl");
         return await _stripe.CreatePortalSessionAsync(customer.StripeCustomerId, url, _options.Stripe.PortalConfigurationId, ct);
     }
 
@@ -415,6 +415,14 @@ public class BillingAccountService
     };
 
     /// <summary>Redirect URLs must be absolute and belong to an allowed origin (prevents open redirects through Stripe).</summary>
+    /// <summary>Redirect configured for the product (Billing:Stripe:Products:{product}:...), falling back to the global value.</summary>
+    public string? DefaultRedirect(string? product, Func<ProductRedirectOptions, string?> pick, string? global)
+    {
+        if (!string.IsNullOrWhiteSpace(product) && _options.Stripe.Products.TryGetValue(product.Trim(), out var r) && pick(r) is { Length: > 0 } specific)
+            return specific;
+        return global;
+    }
+
     public string ValidateRedirect(string? url, string field)
     {
         if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != "https" && uri.Scheme != "http"))
