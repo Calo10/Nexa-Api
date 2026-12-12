@@ -18,7 +18,7 @@ public class StripeNamingTests
         Assert.Equal("LeadSphere – AI Boost 5M", StripeNaming.AddonProduct("LeadSphere", "AI Boost 5M"));
         Assert.Equal("LeadSphere – Additional User", StripeNaming.AddonProduct(" LeadSphere ", " Additional User "));
         Assert.Equal("NextHire – Enterprise – Acme Corp", StripeNaming.AgreementProduct("NextHire", "Acme Corp"));
-        Assert.Equal("NextHire – Enterprise – Acme Corp – Additional user", StripeNaming.AgreementItemProduct("NextHire", "Acme Corp", "Additional user"));
+        Assert.Equal("NextHire – Enterprise – Acme Corp – Additional User", StripeNaming.AgreementItemProduct("NextHire", "Acme Corp", "Additional user"));
     }
 
     [Theory]
